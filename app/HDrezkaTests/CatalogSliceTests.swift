@@ -3,6 +3,11 @@ import XCTest
 
 /// improvement (critique follow-up): one-tap playback, the cast row, the poster cache and continue-watching dates.
 final class CatalogSliceTests: XCTestCase {
+    override func setUp() {
+        super.setUp()
+        keepHostAccountDefaults()
+    }
+
     private func fixture(_ name: String) throws -> String {
         try String(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .appendingPathComponent("Fixtures/\(name)"), encoding: .utf8)
@@ -140,11 +145,11 @@ final class CatalogSliceTests: XCTestCase {
         let old = network.moviesGeneration
         network.beginRefresh()
         network.receivePage(try fixture("catalog-listing.html"), generation: old, page: 3)
-        try await Task.sleep(nanoseconds: 100_000_000)
+        await network.nextPageArrival()
         XCTAssertTrue(network.movies.isEmpty)
         // Control: the same page for the current generation does land.
         network.receivePage(try fixture("catalog-listing.html"), generation: network.moviesGeneration, page: 1)
-        try await Task.sleep(nanoseconds: 100_000_000)
+        await network.nextPageArrival()
         XCTAssertFalse(network.movies.isEmpty)
     }
 

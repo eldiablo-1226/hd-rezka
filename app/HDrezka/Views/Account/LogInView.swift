@@ -8,8 +8,12 @@ struct LogInView: View {
     @State var username: String = ""
     @State var password: String = ""
     @State var isShowingError: Bool = false
+    /// improvement: the site's own reason for a refused sign-in, when its answer gave one.
+    @State var refusalMessage: String? = nil
     /// improvement: the site could not be reached (1.6.0 dropped the error, so the button seemed to do nothing).
     @State var isShowingNetworkError: Bool = false
+    /// improvement: one sign-in at a time; a double tap (or Return, then the button) sent two, each loading the start page.
+    @State var isLoggingIn: Bool = false
     @FocusState var focused: Field?
     var accountService: AccountService
     /// improvement: told about a successful sign-in, so a caller can reload what depended on the session.
@@ -23,52 +27,72 @@ struct LogInView: View {
                 TextField("Username", text: $username)
                     .textContentType(.username)
                     .autocorrectionDisabled(true)
-                    .textInputAutocapitalization(.never)
+                    .noAutocapitalization()
                     .focused($focused, equals: .username)
                     .submitLabel(.next)
                     .onSubmit { focused = .password }
                 SecureField("Password", text: $password)
                     .textContentType(.password)
                     .autocorrectionDisabled(true)
-                    .textInputAutocapitalization(.never)
+                    .noAutocapitalization()
                     .focused($focused, equals: .password)
                     .submitLabel(.done)
                     .onSubmit { login() }
             } footer: {
                 if isShowingError {
-                    Text("key_wrong_login_or_password")
-                        .foregroundStyle(Color.red)
+                    Group {
+                        if let refusalMessage {
+                            Text(verbatim: refusalMessage)
+                        } else {
+                            Text("key_wrong_login_or_password")
+                        }
+                    }
+                    .foregroundStyle(Color.red)
                 } else if isShowingNetworkError {
                     Text("key_login_network_error")
                         .foregroundStyle(Color.red)
                 }
             }
             Section {
-                Button("login", action: login)
+                Button(action: login) {
+                    ZStack {
+                        Text("login").opacity(isLoggingIn ? 0 : 1)
+                        if isLoggingIn { ProgressView() }
+                    }
                     .frame(maxWidth: .infinity)
+                }
+                .defaultActionButton()
+                .disabled(isLoggingIn)
             }
         }
+        .accountFormStyle()
+        .micaBackground(grouped: true)
         // improvement: titled wherever it opens (the Profile push had an empty bar).
         .navigationTitle("login")
-        .navigationBarTitleDisplayMode(.inline)
+        .inlineNavigationTitle()
     }
 
     /// The session is the cookie Alamofire keeps; only the flag is stored.
     private func login() {
+        guard !isLoggingIn else { return }
+        isLoggingIn = true
         isShowingNetworkError = false
         Task {
+            defer { isLoggingIn = false }
             do {
-                if try await accountService.login(username: username, password: password) {
+                switch try await accountService.login(username: username, password: password) {
+                case .signedIn:
                     isLoggedIn = true
                     onLoggedIn()
                     dismiss()
-                } else {
-                    withAnimation(.spring(response: 0.5, dampingFraction: 1, blendDuration: 0)) {
+                case .refused(let message):
+                    refusalMessage = message
+                    withAnimation(DesignTokens.Motion.contentChange) {
                         isShowingError = true
                     }
                 }
             } catch {
-                withAnimation(.spring(response: 0.5, dampingFraction: 1, blendDuration: 0)) {
+                withAnimation(DesignTokens.Motion.contentChange) {
                     isShowingError = false
                     isShowingNetworkError = true
                 }

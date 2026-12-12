@@ -1,15 +1,27 @@
+import Alamofire
 import SwiftUI
-import AlertKit
 
-/// iPad «Каталог» tab: the site's header menu, then its collections; only the first page of them is loaded (no paging
-/// in the original).
+/// iPad «Каталог» tab: the site's header menu, then its collections, paged (PageCursor); the card of the last loaded
+/// collection loads the next page.
 struct CollectionsListViewComponentIpad: View {
     // Top-aligned: a one-line name keeps its count right under it, and the covers of a row stay level.
-    var columns: [GridItem] = [GridItem(.adaptive(minimum: 160), spacing: 16, alignment: .top)]
+    var columns: [GridItem] = [GridItem(.adaptive(minimum: CollectionsListViewComponentIpad.minimumColumn), spacing: 16,
+                                        alignment: .top)]
+    #if os(macOS)
+    /// improvement: the card's own width (170). A 160 pt column cut its card, and the first one spilled over the window's
+    /// edge, where the scroll view clipped it.
+    static let minimumColumn: CGFloat = 170
+    #else
+    static let minimumColumn: CGFloat = 160
+    #endif
     @Binding var isPresented: Bool
     @Binding var id: String
     @EnvironmentObject var collectionsParser: CollectionsParser
     @State var loadFailure: PageLoadFailure? = nil
+    /// improvement: the next page, one at a time, a failed one again (`PageCursor`); 1.6.0 loaded page 1 only.
+    @State private var cursor = PageCursor()
+    /// improvement: bumped by pull to refresh; a page requested before it is dropped when it arrives.
+    @State var generation = 0
 
     var body: some View {
         NavigationStack {
@@ -22,15 +34,20 @@ struct CollectionsListViewComponentIpad: View {
                     if let loadFailure {
                         PageLoadFailedView(failure: loadFailure) {
                             self.loadFailure = nil
-                            Task { await load() }
+                            loadNext(retrying: true)
                         }
                     } else {
                         LazyVGrid(columns: columns) {
-                            ForEach(collectionsParser.collections, id: \.name) { collection in
-                                NavigationLink(destination: CollectionsMovieListViewComponentIpad(name: collection.name, id: collection.id)) {
+                            ForEach(Array(collectionsParser.collections.enumerated()), id: \.element.id) { index, collection in
+                                CardLink(id: collection.id) {
+                                    CollectionsMovieListViewComponentIpad(name: collection.name, id: collection.id)
+                                } label: {
                                     CollectionsCardViewComponentIpad(collection: collection)
+                                        .onAppear {
+                                            if collection == collectionsParser.collections.last { loadNext() }
+                                        }
                                 }
-                                .buttonStyle(.plain)
+                                .cascade(index)
                             }
                             // improvement: shimmer cards until the first page arrives (1.6.0 showed an empty screen).
                             if collectionsParser.collections.isEmpty {
@@ -41,39 +58,75 @@ struct CollectionsListViewComponentIpad: View {
                                 }
                             }
                         }
+                        // The skeletons fade as the first page's cards rise into their places.
+                        .animation(DesignTokens.Motion.smooth, value: collectionsParser.collections.isEmpty)
+                        // improvement: a later page that failed says so; Retry asks for it again.
+                        if cursor.failed && !collectionsParser.collections.isEmpty {
+                            Button("key_retry") { loadNext(retrying: true) }
+                                .secondaryButtonStyle()
+                                .tint(.primary)
+                                .padding(.vertical)
+                        }
                     }
                 }
                 .navigationTitle("key_catalog")
             }
-            .padding(.horizontal, 16)
+            // Margins inside the scroll view: padded outside it, its scroll edge under the bar stopped 16 pt short of the
+            // screen's sides, a seam over the Mica.
+            .contentMargins(.horizontal, DesignTokens.space16, for: .scrollContent)
+            .micaBackground()
             // improvement: pull to refresh reloads the first page (also from the error state).
-            .refreshable { await refresh() }
+            .placeRefreshable { await refresh() }
             .navigationDestination(isPresented: $isPresented) {
                 DetailsView(id: id)
             }
         }
-        .onAppear { Task { await load() } }
+        // The first page, also when the tab comes back after it failed; the list pages on from its last card.
+        .onAppear { if collectionsParser.collections.isEmpty { loadNext(retrying: true) } }
     }
 
-    /// improvement: pull to refresh; page 1 replaces the list only when it brings collections (phone: refresh()).
+    /// improvement: pull to refresh. Page 1 replaces the list when it brings collections; until then, and when it
+    /// fails, the list stays (with a notice). Paging restarts from page 1.
     private func refresh() async {
-        if await CollectionsListViewComponent.firstPage(replacing: collectionsParser) != nil {
+        generation += 1
+        let current = generation
+        let replaced = await CollectionsListViewComponent.firstPage(replacing: collectionsParser) != nil
+        guard current == generation else { return }
+        // A page asked for while the refresh was on its way took this generation: drop it too, the count starts over below.
+        generation += 1
+        // Answers on their way were dropped (generation); the count goes on from what the list holds.
+        cursor = PageCursor(loaded: replaced ? 1 : cursor.loaded)
+        if replaced {
             loadFailure = nil
         } else if collectionsParser.collections.isEmpty {
-            await load()
+            loadNext(retrying: true)
         } else {
-            AlertKitAPI.present(title: String(localized: "key_refresh_failed"), icon: .error, style: .iOS17AppleMusic, haptic: .error)
+            presentFailure("key_refresh_failed")
         }
     }
 
-    /// The first page only, as in the original. improvement: an error or an answer without collections shows Retry.
-    private func load() async {
+    private func loadNext(retrying: Bool = false) {
+        if let page = retrying ? cursor.retry() : cursor.next() { Task { await load(page: page) } }
+    }
+
+    /// Appends `page`. improvement: with nothing loaded yet, an error or an answer without collections shows Retry
+    /// (1.6.0 dropped the error and left the screen empty).
+    private func load(page: Int) async {
         var failure = PageLoadFailure.other
+        var items = 0, isEnd = false
+        let current = generation
         do {
-            _ = try await collectionsParser.parseCollections(CollectionsNetwork().getCollections(page: 1))
+            let html = try await CollectionsNetwork().getCollections(page: page)
+            guard current == generation else { return }
+            _ = try collectionsParser.parseCollections(html)
+            items = collectionsParser.lastPageCount
         } catch {
+            guard current == generation else { return }
             failure = PageLoadFailure(error: error, statusCode: nil)
+            // The site's 404 past the last page ends the list.
+            isEnd = page > 1 && (error as? AFError)?.responseCode == 404
         }
+        cursor.finish(page: page, items: items, isEnd: isEnd)
         // Cleared as soon as a later load (onAppear, Retry) brings collections, so the error never covers a list.
         loadFailure = collectionsParser.collections.isEmpty ? failure : nil
     }

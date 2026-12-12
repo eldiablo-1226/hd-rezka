@@ -1,8 +1,10 @@
 import SwiftUI
 
-/// TitleGridComponent with iPad cards and a lift hover effect (0x100079dfc…0x10007ab78).
+/// TitleGridComponent with iPad cards, which lift under the pointer (CardButtonStyle) (0x100079dfc…0x10007ab78).
 struct TitleGridComponentIpad: View {
     var columns: [GridItem] = [GridItem(.adaptive(minimum: 100), spacing: 10)]
+    /// At a sidebar place's root (Home), a card's right-click also plays, bookmarks and downloads.
+    var offersFilmActions = false
     @EnvironmentObject var network: Network
     @Binding var page: Int
     @State var startPaging: Bool = false
@@ -18,12 +20,14 @@ struct TitleGridComponentIpad: View {
                     .padding(.horizontal)
             }
             LazyVGrid(columns: columns) {
-                ForEach(network.movies) { movie in
-                    NavigationLink(destination: DetailsView(id: movie.id, preview: movie)) {
+                ForEach(Array(network.movies.enumerated()), id: \.element.id) { index, movie in
+                    CardLink(id: movie.id) {
+                        DetailsView(id: movie.id, preview: movie)
+                    } label: {
                         TitleCardComponentIpad(model: movie)
-                            .hoverEffect(.lift)
                     }
-                    .buttonStyle(.plain)
+                    .filmLinkMenu(movie.id, offersActions: offersFilmActions)
+                    .cascade(index)
                 }
                 // improvement: shimmer cards until the first page arrives (1.6.0 showed an empty screen).
                 if network.movies.isEmpty {
@@ -39,6 +43,8 @@ struct TitleGridComponentIpad: View {
                     Color.clear.onAppear { network.fetchNextPage() }
                 }
             }
+            // The skeletons fade as the first page's cards rise into their places.
+            .animation(DesignTokens.Motion.smooth, value: network.movies.isEmpty)
             .padding()
             .onAppear {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 3) {

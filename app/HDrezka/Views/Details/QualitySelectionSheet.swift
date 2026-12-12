@@ -8,6 +8,7 @@ struct QualitySelectionSheet: View {
     @AppStorage("autoplayNextEpisode") var autoplayNextEpisode: Bool = true
     @AppStorage("preferredQuality") var preferredQuality: PlayerQualityPreference = .ask
     @AppStorage("saveHistory") var saveHistory: Bool = true
+    @AppStorage("hasPremium") var hasPremium: String = ""
     /// improvement: the quality picked last time gets a checkmark.
     @AppStorage("lastQualityName") var lastQualityName: String = ""
     @Environment(\.openURL) var openURL
@@ -19,9 +20,16 @@ struct QualitySelectionSheet: View {
     @Binding var video: String
     var dismiss: DismissAction
     @Binding var coverData: CoverData?
+    /// The Mac's one sheet: the film plays where the list was, in this same sheet (QuickPlaySheet), not in a second one.
+    var keepsSheet = false
+    /// «Смотреть ▾» on the Mac: this time in this quality (or the best below it), without asking.
+    var qualityOverride: String? = nil
+    /// The voice acting's seasons, so autoplay can go on into the next one.
+    var seasons: [MovieSeason]? = nil
     @State var selectedSubtitle: MovieSubtitles = MovieSubtitles(name: "", link: "", lang: "")
     @State var qualitySelectionPresent: Bool = false
     @State var proceedSubtitles: [MovieSubtitles] = []
+    @State private var defaultSubtitle: String?
     @State var movieVideo: [Quality] = []
     @State var didAutoPlay: Bool = false
     /// improvement: the links did not load; 1.6.0 kept spinning (the error was dropped inside the Task).
@@ -30,6 +38,8 @@ struct QualitySelectionSheet: View {
     @State var isGone: Bool = false
     /// improvement: the tapped quality becomes «Предпочтительное качество», so «Смотреть» stops asking.
     @State var remembersQuality: Bool = false
+    /// Qualities tapped, for their haptic; one played without asking has none.
+    @State private var picks = 0
 
     // A ZStack around the states, so switching from the spinner to the list is not a disappearance.
     var body: some View {
@@ -55,12 +65,17 @@ struct QualitySelectionSheet: View {
                 // improvement: best first, last time's choice checked, and what plays named above the list.
                 Section {
                     ForEach(movieVideo.reversed(), id: \.name) { quality in
+                        let isLocked = quality.isPremium && hasPremium.isEmpty
                         Button {
+                            picks += 1
                             video = quality.url
                             play(quality: quality)
                         } label: {
                             HStack {
                                 Text(quality.name)
+                                if isLocked {
+                                    Image(systemName: "lock.fill").font(.caption).foregroundStyle(.secondary)
+                                }
                                 Spacer()
                                 if quality.name == lastQualityName {
                                     Image(systemName: "checkmark")
@@ -70,7 +85,10 @@ struct QualitySelectionSheet: View {
                             // Color.primary: in a button `.primary` is the tint's primary level, i.e. the accent.
                             .foregroundStyle(Color.primary)
                         }
+                        .disabled(isLocked)
+                        .rowButtonStyle()
                         .accessibilityValue(Text(quality.name == lastQualityName ? "key_last_used" : ""))
+                        .accessibilityHint(isLocked ? Text("key_premium_only") : Text(verbatim: ""))
                     }
                 } header: {
                     Text(verbatim: whatPlays)
@@ -84,19 +102,20 @@ struct QualitySelectionSheet: View {
                     Text("key_remember_quality_hint")
                 }
             }
-            .navigationBarTitle("key_select_quality", displayMode: .inline)
+            .navigationTitle("key_select_quality").inlineNavigationTitle()
+            .haptic(DesignTokens.Haptics.choice, trigger: picks)
         } else if let loadFailure {
             // Back to the orb, whose onAppear loads the links again.
             PageLoadFailedView(failure: loadFailure) { self.loadFailure = nil }
-                .navigationBarTitle("key_select_quality", displayMode: .inline)
+                .navigationTitle("key_select_quality").inlineNavigationTitle()
         } else {
             ViewThatFits {
                 LoadingOrb(state: .connecting)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            // The list's own background, so the switch to it doesn't flash (1.6.0: systemGray6 under a grouped list).
-            .background(Color(UIColor.systemGroupedBackground))
-            .navigationBarTitle("key_watch", displayMode: .inline)
+            // No ground of its own: the list after it lies on the sheet's acrylic too, so the switch doesn't flash
+            // (1.6.0: systemGray6 under a grouped list).
+            .navigationTitle("key_watch").inlineNavigationTitle()
             .onAppear(perform: loadQualities)
         }
     }
@@ -109,6 +128,7 @@ struct QualitySelectionSheet: View {
                                                                   episode: selectedEpisode, id: id)
                 movieVideo = movie.getAvailableQualities()
                 proceedSubtitles = movie.subtitles ?? []
+                defaultSubtitle = movie.defaultSubtitle
             } catch {
                 loadFailure = PageLoadFailure(error: error, statusCode: nil)
                 return
@@ -121,8 +141,8 @@ struct QualitySelectionSheet: View {
                 selectedSubtitle = proceedSubtitles[0]
             }
             guard !isGone else { return }
-            if preferredQuality != .ask, !useInfuse, !didAutoPlay,
-               let quality = movieVideo.preferred(name: preferredQuality.rawValue) {
+            if let wanted = Self.qualityToPlay(override: qualityOverride, preference: preferredQuality, useInfuse: useInfuse),
+               !didAutoPlay, let quality = movieVideo.playable(hasPremium: !hasPremium.isEmpty).preferred(name: wanted) {
                 didAutoPlay = true
                 video = quality.url
                 play(quality: quality)
@@ -157,18 +177,26 @@ struct QualitySelectionSheet: View {
                 // improvement: no force unwrap; the stream link goes in unencoded and may not form a URL.
                 if let url = URL(string: Self.infuseURL(video: video, subtitle: selectedSubtitle)) { openURL(url) }
             } else {
-                dismiss()
-                DispatchQueue.main.async {
-                    var autoplay: AutoplayContext? = nil
-                    if autoplayNextEpisode, let selectedSeason, let selectedEpisode {
-                        autoplay = AutoplayContext(movieId: id, voiceActing: selectedActing, season: selectedSeason,
-                                                   currentEpisode: selectedEpisode, qualityName: quality.name)
-                    }
-                    coverData = CoverData(body: video,
-                                          actingName: Self.coverActingName(acting: selectedActing, episode: selectedEpisode),
-                                          subtitles: proceedSubtitles,
-                                          progressKey: Self.progressKey(id: id, acting: selectedActing, season: selectedSeason, episode: selectedEpisode),
-                                          autoplay: autoplay)
+                var autoplay: AutoplayContext? = nil
+                if autoplayNextEpisode, let selectedSeason, let selectedEpisode {
+                    autoplay = AutoplayContext(movieId: id, voiceActing: selectedActing, season: selectedSeason,
+                                               currentEpisode: selectedEpisode, qualityName: quality.name,
+                                               seasons: seasons ?? [])
+                }
+                let cover = CoverData(body: video,
+                                      actingName: Self.coverActingName(acting: selectedActing, episode: selectedEpisode),
+                                      subtitles: proceedSubtitles,
+                                      progressKey: Self.progressKey(id: id, acting: selectedActing, season: selectedSeason, episode: selectedEpisode),
+                                      autoplay: autoplay,
+                                      source: PlaybackSource(movieId: id, voiceActing: selectedActing, season: selectedSeason,
+                                                             episode: selectedEpisode, qualityName: quality.name),
+                                      defaultSubtitle: defaultSubtitle)
+                if keepsSheet {
+                    // The Mac's one sheet: the picture takes the list's place.
+                    coverData = cover
+                } else {
+                    dismiss()
+                    DispatchQueue.main.async { coverData = cover }
                 }
             }
         }
@@ -177,6 +205,13 @@ struct QualitySelectionSheet: View {
 
 // The binary builds these strings inline in play(quality:); kept apart so they can be tested.
 extension QualitySelectionSheet {
+    /// The quality «Смотреть» plays without asking (or the best below it): «Смотреть ▾»'s pick on the Mac, else the
+    /// preferred quality. nil asks: «Спрашивать каждый раз», and Infuse always, for its subtitle.
+    static func qualityToPlay(override: String?, preference: PlayerQualityPreference, useInfuse: Bool) -> String? {
+        guard !useInfuse else { return nil }
+        return override ?? (preference == .ask ? nil : preference.rawValue)
+    }
+
     static let infusePrefix = "infuse://x-callback-url/play?x-success=some-app://x-callback-url/playbackDidFinish&x-error=some-app://x-callback-url/playbackDidFail&url="
 
     /// The stream URL goes in unencoded; a subtitle link is added only when the picked subtitle has a name.

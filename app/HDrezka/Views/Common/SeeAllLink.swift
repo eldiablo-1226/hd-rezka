@@ -14,5 +14,6 @@ struct SeeAllLink<Destination: View>: View {
                 .frame(minWidth: 44, minHeight: 44, alignment: .trailing)
                 .contentShape(Rectangle())
         }
+        .textLinkStyle()
     }
 }

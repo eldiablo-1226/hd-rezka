@@ -9,7 +9,7 @@ OUT=$BUILD_ROOT/ipa
 rm -rf "$OUT" && mkdir -p "$OUT/Payload" || exit 1
 xcodebuild archive -project HDrezka.xcodeproj -scheme HDrezka -configuration Release -destination 'generic/platform=iOS' \
   -archivePath "$OUT/HDrezka.xcarchive" -derivedDataPath "$BUILD_ROOT/dd-ipa" -clonedSourcePackagesDirPath "$BUILD_ROOT/spm" \
-  -disableAutomaticPackageResolution CODE_SIGNING_ALLOWED=NO > "$BUILD_ROOT/ipa.log" 2>&1 || {
+  -disableAutomaticPackageResolution CODE_SIGNING_ALLOWED=NO HDREZKA_CI_BUILD="${HDREZKA_CI_BUILD:-0}" > "$BUILD_ROOT/ipa.log" 2>&1 || {
   grep -E 'error:' "$BUILD_ROOT/ipa.log" | sort -u | tail -40; tail -3 "$BUILD_ROOT/ipa.log"; exit 1
 }
 cp -R "$OUT/HDrezka.xcarchive/Products/Applications/HDrezka.app" "$OUT/Payload/" || exit 1

@@ -1,5 +1,4 @@
 import XCTest
-import UIKit
 import Alamofire
 import SwiftSoup
 @testable import HDrezka
@@ -88,6 +87,13 @@ final class SiteMenuTests: XCTestCase {
     }
 
     @MainActor
+    func testSectionListingTakesTheSitesSortFilter() {
+        let network = Network(listingPath: "films/drama/")
+        XCTAssertEqual(network.moviesURL(page: 1, filter: "popular"), "https://\(network.settingStore)/films/drama/?filter=popular")
+        XCTAssertEqual(network.moviesURL(page: 2, filter: "popular"), "https://\(network.settingStore)/films/drama/page/2/?filter=popular")
+    }
+
+    @MainActor
     func testStartPageStillPagesThroughTheFilter() {
         let network = Network()
         XCTAssertEqual(network.moviesURL(page: 2, filter: "popular"), "https://\(network.settingStore)/page/2/?filter=popular")
@@ -109,7 +115,7 @@ final class SiteMenuTests: XCTestCase {
 
     func testSectionSymbolsExist() {
         for symbol in SiteMenu.sections.map(\.symbol) + ["flame", "calendar"] {
-            XCTAssertNotNil(UIImage(systemName: symbol), symbol)
+            XCTAssertTrue(systemSymbolExists(symbol), symbol)
         }
     }
 
@@ -117,7 +123,7 @@ final class SiteMenuTests: XCTestCase {
         let keys = ["key_catalog", "key_collections", "key_new", "key_announce", "key_best_new", "key_genre", "key_any_genre",
                     "key_year", "key_all_time", "key_show", "key_studios", "key_genres", "key_nothing+here", "key_not_found_text"]
             + SiteMenu.sections.flatMap { [$0.titleKey, $0.allKey, $0.bestKey, $0.findBestKey] }
-        for language in ["en", "ru", "uk"] {
+        for language in ShippedLanguages.all {
             let path = try XCTUnwrap(Bundle.main.path(forResource: language, ofType: "lproj"), language)
             let bundle = try XCTUnwrap(Bundle(path: path))
             for key in keys {

@@ -16,6 +16,7 @@
   <a href="https://github.com/eldiablo-1226/hd-rezka/releases/latest"><img src="https://img.shields.io/github/v/release/eldiablo-1226/hd-rezka?label=IPA&color=D92D00" alt="Последний релиз"></a>
   <a href="https://github.com/eldiablo-1226/hd-rezka/actions/workflows/release-ipa.yml"><img src="https://github.com/eldiablo-1226/hd-rezka/actions/workflows/release-ipa.yml/badge.svg" alt="Сборка IPA"></a>
   <img src="https://img.shields.io/badge/iOS-17%2B-black" alt="iOS 17+">
+  <img src="https://img.shields.io/badge/macOS-14%2B-black" alt="macOS 14+">
 </p>
 
 <p align="center">
@@ -51,9 +52,9 @@
 ## Возможности
 
 - **Каталог.** «Последние поступления», «Популярные», «Сейчас смотрят» и «Ожидается» на главной. Вкладка «Каталог» повторяет меню сайта: фильмы, сериалы, мультфильмы и аниме по жанрам и студиям, лучшие за любой год, новинки, анонсы и подборки. И поиск. Ряд «Продолжить просмотр» начинает с того места, где вы остановились.
-- **Страница фильма.** В шапке рейтинги IMDb и КиноПоиска, длительность и возраст. Ниже два режима: «Смотреть» — озвучки с флагами, сезоны, серии и качество; «О фильме» — описание, актёры и трейлер.
-- **Плеер.** Системный плеер с «картинкой в картинке», автовоспроизведением следующей серии и запоминанием качества. Видео можно открывать в Infuse.
-- **Загрузки.** Фильмы и серии для просмотра без сети, с паузой и продолжением.
+- **Страница фильма.** В шапке рейтинги IMDb и КиноПоиска, длительность и возраст. Ниже два режима: «Смотреть» — озвучки с флагами, сезоны, серии и качество; «О фильме» — описание, актёры, трейлер и комментарии с ответами, спойлерами и лайками.
+- **Плеер.** Системный плеер с «картинкой в картинке», автовоспроизведением следующей серии, запоминанием качества и поворотом в альбомную ориентацию. Видео можно открывать в Infuse.
+- **Загрузки.** Фильмы, серии и целые сезоны для просмотра без сети, с паузой и продолжением.
 - **Аккаунт.** Вход, закладки по категориям сайта, «Досмотреть», обновления сериалов, статус Premium.
 - **Зеркала.** Девять проверенных зеркал сайта и свой адрес, если их заблокируют.
 - **Без трекинга.** Firebase и аналитика оригинального приложения удалены.
@@ -64,6 +65,11 @@
 1. Скачайте [HDrezka.ipa](https://github.com/eldiablo-1226/hd-rezka/releases/latest/download/HDrezka.ipa) из [последнего релиза](https://github.com/eldiablo-1226/hd-rezka/releases/latest).
 2. Установите его через [AltStore](https://altstore.io), [SideStore](https://sidestore.io), [Sideloadly](https://sideloadly.io) или [TrollStore](https://github.com/opa334/TrollStore). IPA не подписан: эти программы подписывают его при установке. С бесплатным Apple ID подпись действует 7 дней, AltStore и SideStore продлевают её сами.
 3. Если сайт не открывается, выберите другое зеркало: «Настройки» → «Зеркало сайта».
+
+### На Mac
+
+1. Скачайте `HDrezka-mac.zip` из [последнего релиза](https://github.com/eldiablo-1226/hd-rezka/releases/latest), распакуйте и перетащите `HDrezka.app` в «Программы». Нужна macOS 14 или новее.
+2. Приложение подписано без сертификата разработчика, поэтому macOS остановит первый запуск. Откройте «Системные настройки» → «Конфиденциальность и безопасность» → «Открыть всё равно» или выполните в Терминале `xattr -dr com.apple.quarantine /Applications/HDrezka.app`.
 
 Каждый релиз собирает [GitHub Actions](https://github.com/eldiablo-1226/hd-rezka/actions/workflows/release-ipa.yml) из этого репозитория, когда в `main` меняется приложение. В описании релиза указан коммит, из которого он собран.
 
@@ -80,9 +86,10 @@ open HDrezka.xcodeproj
 ```
 
 - `./build-ipa.sh` собирает IPA без подписи в `.build/ipa/HDrezka.ipa`, так же как CI.
-- `SIM_ID=<UDID симулятора> ./build.sh dev test` запускает тесты.
+- `./build.sh dev test` запускает тесты на симуляторе `hdrezka-tests`: скрипт создаёт его при первом запуске, а свой симулятор можно задать через `SIM_ID=<UDID>`. Если `HDrezka.xcodeproj` ещё нет, скрипт сначала вызывает `./regen.sh`.
+- `PLATFORM=mac ./build.sh dev` собирает приложение для Mac (схема `HDrezkaMac`, нужна macOS 14 или новее) в `.build/dd-mac-dev`. `PLATFORM=mac ./build.sh dev test` запускает тесты на этом Mac, симулятор не нужен. Отладочная сборка для Mac работает под `me.keet.HDRezka.dev`, поэтому не трогает cookie и настройки установленного приложения.
 
-Зависимости подключены через Swift Package Manager: Alamofire, SwiftSoup, Nuke, YouTubePlayerKit, AlertKit, SwiftUI-Flow и ThinkingOrbsKit из [Libraries.dev](https://libraries.dev/orbs) (орб загрузки). Версии закреплены в `app/Package.resolved`. Alamofire 5.8.0 и SwiftSoup 2.6.1 закреплены намеренно: с более новыми версиями парсер страниц сайта ведёт себя иначе.
+Зависимости подключены через Swift Package Manager: Alamofire, SwiftSoup, Nuke, YouTubePlayerKit, AlertKit (только iOS), SwiftUI-Flow и ThinkingOrbsKit из [Libraries.dev](https://libraries.dev/orbs) (орб загрузки). Версии закреплены в `app/Package.resolved`. Alamofire 5.8.0 и SwiftSoup 2.6.1 закреплены намеренно: с более новыми версиями парсер страниц сайта ведёт себя иначе.
 
 ## Что где лежит
 

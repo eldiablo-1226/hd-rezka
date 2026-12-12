@@ -102,7 +102,8 @@ class MovieDetailsParser: ObservableObject {
             producer: producer, actors: actors, ytTrailerLink: nil, ytTrailerPreview: nil,
             availability: isAvailable ? .AVAILABLE_ON_REZKA : .UNAVAILABLE, comingSoon: isComingSoon,
             voiceActing: voiceActing, singleVoiceActingName: singleVoiceActingName, voiceActingRating: voiceActingRating,
-            seasons: seasons, video: nil, bookmarks: bookmarks, commentsCount: commentsCount))
+            seasons: seasons, video: nil, bookmarks: bookmarks, commentsCount: commentsCount,
+            watchAlso: Network.cards(in: (try? doc.select(".b-sidelist__holder div.b-content__inline_item")) ?? Elements())))
         return movieDetailed
     }
 
@@ -154,6 +155,13 @@ extension SwiftSoup.Document {
         let badge = try body()?.select(".b-tophead-premuser").select("b").text() ?? ""
         let isSitePage = try !select("#topnav-menu").isEmpty()
         if !badge.isEmpty || isSitePage { hasPremium = badge }
+        // improvement: a site page drawn for a guest while the app counts itself signed in means the session is gone
+        // (expired, or the cookie belongs to another mirror). Profile says so and offers «Войти снова»; it said
+        // «Вход выполнен» over lists that came back empty.
+        if isSitePage {
+            let defaults = UserDefaults.standard
+            defaults.set(defaults.bool(forKey: "isLoggedIn") && hasGuestLoginForm(), forKey: "sessionExpired")
+        }
         return self
     }
 

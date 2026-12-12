@@ -20,57 +20,69 @@ struct MovieListView: View {
 
     var body: some View {
         NavigationStack {
-            if !list.isEmpty {
-                ScrollView(.vertical, showsIndicators: false) {
-                    if UIDevice.current.userInterfaceIdiom == .pad {
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 160), spacing: 16)]) {
-                            ForEach(list) { movie in
-                                NavigationLink {
-                                    DetailsView(id: movie.id, preview: movie).onAppear { navId = movie.id }
-                                } label: {
-                                    TitleCardComponentIpad(model: movie).onAppear { if list.last == movie { loadNext() } }
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                    } else {
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: TitleCardComponent.columnMinimum(typeSize)), spacing: 10)]) {
-                            ForEach(list) { movie in
-                                NavigationLink {
-                                    DetailsView(id: movie.id, preview: movie).onAppear { navId = movie.id }
-                                } label: {
-                                    TitleCardComponent(model: movie).onAppear { if list.last == movie { loadNext() } }
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                    }
-                    // improvement: a later page that failed says so; Retry asks for it again.
-                    if cursor.failed {
-                        Button("key_retry") { loadNext(retrying: true) }
-                            .secondaryButtonStyle()
-                            .tint(.primary)
-                            .padding(.vertical)
-                    }
-                }
-                .padding(.horizontal)
-                .navigationTitle(name)
-            } else if let loadFailure {
-                // Back to the orb, whose onAppear loads the first page again.
-                PageLoadFailedView(failure: loadFailure) { self.loadFailure = nil }
-            } else {
-                VStack(spacing: DesignTokens.space8) {
-                    LoadingOrb()
-                    SlowLoadNotice()
-                }
-                .padding()
-                // Also after the first page's Retry; a second appearance while it loads asks for nothing.
-                .onAppear { loadNext(retrying: true) }
+            Group {
+                states
             }
+            // Every state on the screen's Mica, not only the loaded list.
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .micaBackground()
         }
         .onAppear { navId = movieId }
         .onDisappear {
             if navId == movieId { isPresentedMoreSheet.toggle() }
+        }
+    }
+
+    @ViewBuilder
+    private var states: some View {
+        if !list.isEmpty {
+            ScrollView(.vertical, showsIndicators: false) {
+                if !Platform.usesCompactLayout {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 160), spacing: 16)]) {
+                        ForEach(Array(list.enumerated()), id: \.element.id) { index, movie in
+                            CardLink(id: movie.id) {
+                                DetailsView(id: movie.id, preview: movie).onAppear { navId = movie.id }
+                            } label: {
+                                TitleCardComponentIpad(model: movie).onAppear { if list.last == movie { loadNext() } }
+                            }
+                            .filmLinkMenu(movie.id)
+                            .cascade(index)
+                        }
+                    }
+                } else {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: TitleCardComponent.columnMinimum(typeSize)), spacing: 10)]) {
+                        ForEach(Array(list.enumerated()), id: \.element.id) { index, movie in
+                            CardLink(id: movie.id) {
+                                DetailsView(id: movie.id, preview: movie).onAppear { navId = movie.id }
+                            } label: {
+                                TitleCardComponent(model: movie).onAppear { if list.last == movie { loadNext() } }
+                            }
+                            .cascade(index)
+                        }
+                    }
+                }
+                // improvement: a later page that failed says so; Retry asks for it again.
+                if cursor.failed {
+                    Button("key_retry") { loadNext(retrying: true) }
+                        .secondaryButtonStyle()
+                        .tint(.primary)
+                        .padding(.vertical)
+                }
+            }
+            // Margins inside the scroll view: padded outside it, its scroll edge under the bar stopped short of the sides.
+            .contentMargins(.horizontal, DesignTokens.space16, for: .scrollContent)
+            .navigationTitle(name)
+        } else if let loadFailure {
+            // Back to the orb, whose onAppear loads the first page again.
+            PageLoadFailedView(failure: loadFailure) { self.loadFailure = nil }
+        } else {
+            VStack(spacing: DesignTokens.space8) {
+                LoadingOrb()
+                SlowLoadNotice()
+            }
+            .padding()
+            // Also after the first page's Retry; a second appearance while it loads asks for nothing.
+            .onAppear { loadNext(retrying: true) }
         }
     }
 

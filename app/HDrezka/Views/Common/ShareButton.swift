@@ -39,6 +39,7 @@ struct ShareButton: View {
     private var label: some View {
         Image(systemName: "square.and.arrow.up")
             .accessibilityLabel(Text("key_share"))
+            .macHelp("key_share")
     }
 
     /// The page on the public domain: "https://ijobs.app/films/x/1-y.html" -> "https://rezka.ag/films/x/1-y.html".

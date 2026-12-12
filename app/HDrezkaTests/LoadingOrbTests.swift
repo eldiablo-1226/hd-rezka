@@ -2,18 +2,15 @@ import XCTest
 import SwiftUI
 @testable import HDrezka
 
+#if os(iOS)  // reads the accessibility tree through iOS's libAccessibility
 /// The loading orb (ThinkingOrbsKit) that took the page spinners' place.
 @MainActor
 final class LoadingOrbTests: XCTestCase {
     func testVoiceOverReadsTheAppsLoadingLabelNotTheKitsEnglishOne() throws {
         let wasOn = try setAccessibilityAutomation(true)
         defer { _ = try? setAccessibilityAutomation(wasOn) }
-        let host = UIHostingController(rootView: LoadingOrb(state: .searching))
-        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 200, height: 200))
-        window.rootViewController = host
-        window.makeKeyAndVisible()
-        defer { window.isHidden = true }
-        host.view.layoutIfNeeded()
+        let host = HostedView(LoadingOrb(state: .searching), size: CGSize(width: 200, height: 200))
+        defer { host.close() }
 
         let labels = accessibilityLabels(in: host.view)
         XCTAssertFalse(labels.isEmpty, "SwiftUI exposed no accessibility elements")
@@ -49,3 +46,4 @@ extension XCTestCase {
         return was
     }
 }
+#endif

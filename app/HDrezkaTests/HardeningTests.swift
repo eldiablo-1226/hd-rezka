@@ -7,6 +7,11 @@ import SwiftSoup
 
 /// improvement (harden): what a failed page load tells the user, the mirror a user types in, and sheets that must not trap.
 final class HardeningTests: XCTestCase {
+    override func setUp() {
+        super.setUp()
+        keepHostAccountDefaults()
+    }
+
     // MARK: why a page did not load
 
     func testNoConnectionIsOffline() {
@@ -43,6 +48,30 @@ final class HardeningTests: XCTestCase {
         XCTAssertEqual(PageLoadFailure(error: unavailable, statusCode: nil), .unreachable)
     }
 
+    func testARefusalThatAsksToSignInIsNeedsLogin() {
+        XCTAssertEqual(PageLoadFailure(error: VideoRefusal(message: "Для просмотра необходимо авторизоваться"), statusCode: nil), .needsLogin)
+    }
+
+    func testAnyOtherRefusalShowsTheSitesWordsWithoutAMirrorChange() {
+        let failure = PageLoadFailure(error: VideoRefusal(message: "Время сессии истекло"), statusCode: nil)
+        XCTAssertEqual(failure, .refused("Время сессии истекло"))
+        XCTAssertFalse(failure.suggestsMirrorChange)
+    }
+
+    func testARefusalMessageIsReadFromTheAnswer() {
+        XCTAssertEqual(#"{"success":false,"message":"Время сессии истекло"}"#.siteRefusalMessage(), "Время сессии истекло")
+        XCTAssertEqual(#"{"success":false,"message":"<b>Нужен</b> вход"}"#.siteRefusalMessage(), "Нужен вход")
+        XCTAssertNil(#"{"success":true,"url":false}"#.siteRefusalMessage())
+        XCTAssertNil(#"{"success":false,"message":""}"#.siteRefusalMessage())
+        XCTAssertNil("<html></html>".siteRefusalMessage())
+    }
+
+    func testATitleTheSiteRemovedIsNotFound() {
+        XCTAssertEqual(Network.listingFailure(html: #"<html><body><div id="topnav-menu"></div><h1>404</h1></body></html>"#,
+                                              error: nil, statusCode: 404), .notFound)
+        XCTAssertEqual(Network.listingFailure(html: "<html><body>Not Found</body></html>", error: nil, statusCode: 404), .other)
+    }
+
     func testAnythingElseIsOther() {
         XCTAssertEqual(PageLoadFailure(error: nil, statusCode: nil), .other)
         XCTAssertEqual(PageLoadFailure(error: nil, statusCode: 200), .other, "a 200 that is not a movie page")
@@ -77,23 +106,21 @@ final class HardeningTests: XCTestCase {
                        [false, true, false, false, false, true])
     }
 
+    #if os(iOS)  // the iPhone layout
     /// The fix the message names («Попробуйте другое») comes first and prominent, with Retry beside it: below Retry,
     /// «Сменить зеркало» ended under Home's tab bar.
     @MainActor
     func testADeadMirrorOffersAnotherMirrorFirstWithRetryBesideIt() throws {
         let wasOn = try setAccessibilityAutomation(true)
         defer { _ = try? setAccessibilityAutomation(wasOn) }
-        let host = UIHostingController(rootView: PageLoadFailedView(failure: .unreachable, retry: {}))
-        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
-        window.rootViewController = host
-        window.makeKeyAndVisible()
-        defer { window.isHidden = true }
-        host.view.layoutIfNeeded()
+        let host = HostedView(PageLoadFailedView(failure: .unreachable, retry: {}))
+        defer { host.close() }
         let change = NSLocalizedString("key_change_mirror", comment: ""), retry = NSLocalizedString("key_retry", comment: "")
         let buttons = accessibilityLeaves(in: host.view).filter { [change, retry].contains($0.accessibilityLabel ?? "") }
         XCTAssertEqual(buttons.map { $0.accessibilityLabel ?? "" }, [change, retry])
         XCTAssertEqual(buttons.first?.accessibilityFrame.minY, buttons.last?.accessibilityFrame.minY, "side by side")
     }
+    #endif
 
     // MARK: mirror typed by the user
 
@@ -204,7 +231,9 @@ final class HardeningTests: XCTestCase {
         XCTAssertTrue(defaults.bool(forKey: "saveHistory"))
         XCTAssertEqual(defaults.object(forKey: "background_url_session") as? Bool, true,
                        "downloads keep running in the background as in 1.6.0; Behavior settings now show it on")
-        XCTAssertEqual(Set(DefaultSettings.values.keys), ["autoplayNextEpisode", "background_url_session", "saveHistory"])
+        XCTAssertTrue(defaults.bool(forKey: "forcePlayerLandscape"), "1.6.1 registers it on")
+        XCTAssertEqual(Set(DefaultSettings.values.keys),
+                       ["autoplayNextEpisode", "background_url_session", "forcePlayerLandscape", "saveHistory"])
     }
 
     private func acting(_ id: String, selected: Bool) -> MovieVoiceActing {

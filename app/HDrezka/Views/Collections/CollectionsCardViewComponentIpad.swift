@@ -8,7 +8,7 @@ struct CollectionsCardViewComponentIpad: View {
 
     var body: some View {
         VStack {
-            LazyImage(url: URL(string: collection.poster), transaction: Transaction(animation: .easeInOut)) { state in
+            LazyImage(url: URL(string: collection.poster), transaction: Transaction(animation: DesignTokens.Motion.smooth)) { state in
                 if let image = state.image {
                     image
                         .resizable()
@@ -26,7 +26,7 @@ struct CollectionsCardViewComponentIpad: View {
                                 .rotationEffect(.degrees(30))
                                 .offset(x: isAnimated ? 120 : -120)
                                 .blur(radius: 15)
-                                .animation(UIAccessibility.isReduceMotionEnabled ? nil : .easeOut.repeatForever(autoreverses: false).speed(0.2), value: isAnimated)
+                                .animation(Platform.isReduceMotionEnabled ? nil : DesignTokens.Motion.shimmer, value: isAnimated)
                         }
                         .onAppear {
                             withAnimation {
@@ -40,6 +40,7 @@ struct CollectionsCardViewComponentIpad: View {
             .frame(width: 170, height: 98)
             // improvement: no 1.1 zoom; the site's 208×120 covers have no border to hide, so it only cropped them.
             .clipShape(RoundedRectangle(cornerRadius: DesignTokens.radiusPoster, style: .continuous))
+            .posterElevation()
 
             // improvement: Dynamic Type (1.6.0: a fixed 12 pt in a fixed-height frame), and the number of films the
             // listing carries (parsed, never shown).

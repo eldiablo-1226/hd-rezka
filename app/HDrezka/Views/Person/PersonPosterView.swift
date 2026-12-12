@@ -6,7 +6,7 @@ struct PersonPosterView: View {
     var url: String
 
     var body: some View {
-        LazyImage(url: URL(string: url), transaction: Transaction(animation: .easeInOut)) { state in
+        LazyImage(url: URL(string: url), transaction: Transaction(animation: DesignTokens.Motion.smooth)) { state in
             if let image = state.image {
                 image
                     .resizable()
@@ -26,7 +26,7 @@ struct PersonPosterView: View {
                             .blur(radius: 15)
                     }
                     .onAppear {
-                        withAnimation(UIAccessibility.isReduceMotionEnabled ? nil : .easeOut.repeatForever(autoreverses: false).speed(0.3)) {
+                        withAnimation(Platform.isReduceMotionEnabled ? nil : DesignTokens.Motion.shimmer) {
                             isAnimated = true
                         }
                     }
@@ -36,5 +36,6 @@ struct PersonPosterView: View {
         .aspectRatio(contentMode: .fill)
         .frame(width: 140, height: 213)
         .clipShape(RoundedRectangle(cornerRadius: DesignTokens.radiusPoster, style: .continuous))
+        .posterElevation()
     }
 }

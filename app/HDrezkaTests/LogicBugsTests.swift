@@ -6,6 +6,11 @@ import CoreData
 /// Logic bugs found by the whole-app hunt of 2026-11-13. Each test names the symptom a user saw.
 @MainActor
 final class LogicBugsTests: XCTestCase {
+    nonisolated override func setUp() {
+        super.setUp()
+        keepHostAccountDefaults()
+    }
+
     private func fixture(_ name: String) throws -> String {
         try String(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .appendingPathComponent("Fixtures/\(name)"), encoding: .utf8)
@@ -31,7 +36,7 @@ final class LogicBugsTests: XCTestCase {
     }
 
     private var downloadsDirectory: URL {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        Platform.applicationSupportDirectory
             .appendingPathComponent("Downloads", isDirectory: true)
     }
 
@@ -203,7 +208,7 @@ final class LogicBugsTests: XCTestCase {
         let item = TimedItem(duration: duration)
         let player = TimedPlayer(item: item, at: seconds)
         let coordinator = PlayerViewComponent.Coordinator(progressKey: key, name: "Movie", subtitle: "", poster: "", autoplay: nil)
-        coordinator.attach(player: player, controller: AVPlayerViewController())
+        coordinator.attach(player: player, host: StubPlayerHost())
         item.becomeReady()
         drainMainQueue()
         coordinator.persistAndDetach()
@@ -288,6 +293,7 @@ final class LogicBugsTests: XCTestCase {
         XCTAssertEqual(manager.downloads.first { $0.id == id }?.state, .failed)
     }
 
+    #if os(iOS)  // the iPhone layout
     /// `UIApplication.shared.delegate` is SwiftUI's own delegate, not AppDelegate (checked in this host on 2026-11-13), so
     /// the handler AppDelegate kept for background downloads was never found and never called.
     func testBackgroundDownloadsTellTheSystemTheyAreDone() {
@@ -296,18 +302,20 @@ final class LogicBugsTests: XCTestCase {
         DownloadManager.shared.urlSessionDidFinishEvents(forBackgroundURLSession: URLSession.shared)
         wait(for: [called], timeout: 5)
     }
+    #endif
 
     // MARK: - Sign-out
 
     /// Offline, or on another mirror, «Выйти» cleared only the flag: the session cookie stayed, and every request was
     /// still signed in.
     func testSigningOutForgetsTheSessionWhenTheSiteIsUnreachable() async throws {
-        let storage = HTTPCookieStorage.shared
+        let network = OfflineAccountNetwork()
+        let storage = network.cookieStorage
         let cookie = try XCTUnwrap(HTTPCookie(properties: [.domain: "mirror.test", .path: "/", .name: "dle_user_id", .value: "1",
                                                            .expires: Date().addingTimeInterval(3600)]))
         storage.setCookie(cookie)
         defer { storage.deleteCookie(cookie) }
-        try? await AccountService().logout(network: OfflineAccountNetwork())
+        try? await AccountService().logout(network: network)
         XCTAssertEqual(storage.cookies(for: URL(string: "https://mirror.test/")!)?.count ?? 0, 0)
     }
 
@@ -315,17 +323,29 @@ final class LogicBugsTests: XCTestCase {
     /// wiped when they went, and an app killed meanwhile kept them. They go at once; the request carries the old session
     /// as a header, so the site ends it too, and nothing it answers touches the cookie store.
     func testSigningOutDropsTheSessionBeforeAskingTheSite() async throws {
-        let storage = HTTPCookieStorage.shared
+        let network = WatchingAccountNetwork()
+        let storage = network.cookieStorage
         let cookie = try XCTUnwrap(HTTPCookie(properties: [.domain: "mirror.test", .path: "/", .name: "dle_user_id", .value: "7",
                                                            .expires: Date().addingTimeInterval(3600)]))
         storage.setCookie(cookie)
         defer { storage.deleteCookie(cookie) }
-        let network = WatchingAccountNetwork()
         try? await AccountService().logout(network: network)
         let sent = try XCTUnwrap(network.logoutRequest)
         XCTAssertEqual(network.cookiesWhenSent, 0, "the store was already empty when the request went")
         XCTAssertFalse(sent.httpShouldHandleCookies)
         XCTAssertEqual(sent.value(forHTTPHeaderField: "Cookie"), "dle_user_id=7")
+    }
+
+    /// The sign-out tests run inside the host app: they empty a store of their own, never the app's real session.
+    func testSigningOutInTestsLeavesTheSharedCookieStoreAlone() async throws {
+        let shared = HTTPCookieStorage.shared
+        let sentinel = try XCTUnwrap(HTTPCookie(properties: [.domain: "sentinel.test", .path: "/", .name: "sentinel",
+                                                             .value: "1", .expires: Date().addingTimeInterval(3600)]))
+        shared.setCookie(sentinel)
+        defer { shared.deleteCookie(sentinel) }
+        try? await AccountService().logout(network: OfflineAccountNetwork())
+        _ = try? await WatchingAccountNetwork().logout()
+        XCTAssertEqual(shared.cookies(for: URL(string: "https://sentinel.test/")!)?.count, 1)
     }
 
     // MARK: - The page's choice
@@ -378,6 +398,11 @@ final class LogicBugsTests: XCTestCase {
 /// Answers the player's links can't be read from. They trapped the app; now they give no qualities, which the sheets
 /// show as an error with Retry.
 final class UnreadableAnswersTests: XCTestCase {
+    override func setUp() {
+        super.setUp()
+        keepHostAccountDefaults()
+    }
+
     /// get_cdn_series refuses with `success: false` (no `url`).
     func testARefusalGivesNoQualities() {
         XCTAssertEqual(#"{"success":false,"message":"Время сессии истекло"}"#.getMovieVideo().getAvailableQualities(), [])
@@ -465,6 +490,8 @@ private final class AnsweredTask: URLSessionDownloadTask {
 }
 
 private final class OfflineAccountNetwork: AccountNetwork {
+    let cookies = MemoryCookieStorage()
+    override var cookieStorage: HTTPCookieStorage { cookies }
     override var settingStore: String { get { "mirror.test" } set {} }
     override func send(_ request: URLRequest) async throws -> String { throw URLError(.notConnectedToInternet) }
 }
@@ -472,6 +499,11 @@ private final class OfflineAccountNetwork: AccountNetwork {
 /// The listing grids (Home, «Каталог») ask Network for the page after the last one in the list.
 @MainActor
 final class ListingPagingTests: XCTestCase {
+    nonisolated override func setUp() {
+        super.setUp()
+        keepHostAccountDefaults()
+    }
+
     private func listing() throws -> String {
         try String(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .appendingPathComponent("Fixtures/catalog-listing.html"), encoding: .utf8)
@@ -555,6 +587,11 @@ final class ListingPagingTests: XCTestCase {
 /// The rest of the hunt's list: Photos, the category order, the premium badge, and paging of the lists a view loads itself.
 @MainActor
 final class RemainingBugsTests: XCTestCase {
+    nonisolated override func setUp() {
+        super.setUp()
+        keepHostAccountDefaults()
+    }
+
     private func drainMainQueue() {
         let drained = expectation(description: "main queue drained")
         DispatchQueue.main.async { drained.fulfill() }
@@ -574,7 +611,7 @@ final class RemainingBugsTests: XCTestCase {
                                 receivedBytes: 0, totalBytes: 0)
         let location = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try Data("video".utf8).write(to: location)
-        let kept = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        let kept = Platform.applicationSupportDirectory
             .appendingPathComponent("Downloads", isDirectory: true).appendingPathComponent(download.fileName)
         defer {
             try? FileManager.default.removeItem(at: location)
@@ -629,6 +666,17 @@ final class RemainingBugsTests: XCTestCase {
         XCTAssertEqual(parser.lastPageCount, 36, "the page's own items, though the list already had them")
     }
 
+    func testTheCollectionsParserCountsTheFilmsOfThePageItRead() throws {
+        let html = try String(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("Fixtures/catalog-collection.html"), encoding: .utf8)
+        let parser = CollectionsParser()
+        _ = try parser.parseMoviesInCollection(html)
+        XCTAssertEqual(parser.lastMoviesPageCount, 4)
+        _ = try parser.parseMoviesInCollection(html)
+        XCTAssertEqual(parser.lastMoviesPageCount, 4, "the page's own films, though the grid already had them")
+        XCTAssertEqual(parser.moviesInCollections.count, 4)
+    }
+
     // MARK: PageCursor («Входит в списки», «Подборки»)
 
     /// Page 3 failed: no automatic request while the Retry row shows, and Retry asks for page 3 again. The lists counted
@@ -670,12 +718,88 @@ final class RemainingBugsTests: XCTestCase {
 
 /// Records the /logout request and how many cookies the store still held for its host when it went.
 private final class WatchingAccountNetwork: AccountNetwork {
+    let cookies = MemoryCookieStorage()
+    override var cookieStorage: HTTPCookieStorage { cookies }
     var logoutRequest: URLRequest?
     var cookiesWhenSent = -1
     override var settingStore: String { get { "mirror.test" } set {} }
     override func send(_ request: URLRequest) async throws -> String {
         logoutRequest = request
-        cookiesWhenSent = HTTPCookieStorage.shared.cookies(for: URL(string: "https://mirror.test/")!)?.count ?? 0
+        cookiesWhenSent = cookieStorage.cookies(for: URL(string: "https://mirror.test/")!)?.count ?? 0
         return ""
+    }
+}
+
+/// Cards and rows the list parsers can't read. They trapped the app (one odd card took Home down); now they are skipped
+/// and the rest of the page shows.
+@MainActor
+final class UnreadableCardsTests: XCTestCase {
+    nonisolated override func setUp() {
+        super.setUp()
+        keepHostAccountDefaults()
+    }
+
+    // Synthetic, with no `#topnav-menu`: `Network.parse` then leaves the stored premium badge alone.
+    private let good = #"<div class="b-content__inline_item" data-url="https://s.test/films/drama/1-a.html"><div class="b-content__inline_item-cover"><a href="https://s.test/films/drama/1-a.html"><img src="https://s.test/1.jpg"></a></div><div class="b-content__inline_item-link"><a href="https://s.test/films/drama/1-a.html">Фильм 1</a><div>2024, США, Драмы</div></div></div>"#
+    private let noPoster = #"<div class="b-content__inline_item" data-url="https://s.test/films/drama/2-b.html"><div class="b-content__inline_item-cover"><a href="https://s.test/films/drama/2-b.html"></a></div><div class="b-content__inline_item-link"><a href="https://s.test/films/drama/2-b.html">Фильм 2</a><div>2024, США, Драмы</div></div></div>"#
+    private let noLink = #"<div class="b-content__inline_item" data-url="https://s.test/films/drama/3-c.html"><div class="b-content__inline_item-cover"><a href="https://s.test/films/drama/3-c.html"><img src="https://s.test/3.jpg"></a></div></div>"#
+
+    private func fixture(_ name: String) throws -> String {
+        try String(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("Fixtures/\(name)"), encoding: .utf8)
+    }
+
+    func testAListingCardWithoutAPosterOrALinkIsSkipped() throws {
+        let page = "<html><body>" + good + noPoster + noLink + "</body></html>"
+        XCTAssertEqual(try Network().parse(html: page).map(\.name), ["Фильм 1"])
+        XCTAssertEqual(try Network().parseSearch(html: page).map(\.name), ["Фильм 1"])
+    }
+
+    func testASuggestionWithoutItsNameOrLinkIsSkipped() throws {
+        let row = #"<li><a href="https://s.test/films/fiction/1-a.html"><span class="enty">Фильм 1</span> (Film 1, 2024)</a></li>"#
+        let noName = #"<li><a href="https://s.test/films/fiction/2-b.html">Фильм 2 (Film 2, 2024)</a></li>"#
+        let noAnchor = "<li>Фильм 3 (Film 3, 2024)</li>"
+        let html = #"<div class="b-search__live_section"><ul class="b-search__section_list">"# + row + noName + noAnchor + "</ul></div>"
+        XCTAssertEqual(try Network().parseQuickSearch(html: html).map(\.name), ["Фильм 1"])
+    }
+
+    func testACollectionWithoutItsCountOrAddressIsSkipped() throws {
+        func card(url: String, count: String) -> String {
+            #"<div class="b-content__collections_item" data-url="\#(url)"> <img class="cover" src="https://s.test/c.jpg"> "#
+                + count + #" <div class="title-layer"> <a href="\#(url)" class="title">Подборка 1</a> </div></div>"#
+        }
+        let count = #"<div class="num hd-tooltip">60</div>"#
+        let html = "<html><body>" + card(url: "https://s.test/collections/1-a/", count: count)
+            + card(url: "https://s.test/collections/2-b/", count: "")
+            + card(url: "weird", count: count) + "</body></html>"
+        XCTAssertEqual(try CollectionsParser().parseCollections(html).map(\.name), ["Подборка 1"])
+        XCTAssertEqual(try CollectionsParser().parseMoviesInCollection("<html><body>" + good + noPoster + "</body></html>")
+            .map(\.name), ["Фильм 1"])
+    }
+
+    func testAPersonCardWithoutItsLinkBlockIsSkipped() throws {
+        var html = try fixture("catalog-person.html")
+        let range = try XCTUnwrap(html.range(of: #"<div class="b-content__inline_item-link">"#))
+        html.replaceSubrange(range, with: #"<div class="broken">"#)
+        let person = try PeopleParser().parse(html: html)
+        let total = [person.actorMovies, person.directorMovies, person.producerMovies, person.screenwriterMovies]
+            .reduce(0) { $0 + ($1?.count ?? 0) }
+        XCTAssertEqual(total, 91, "92 cards, one of them without its link block")
+    }
+
+    func testAWatchLaterRowWithoutItsRemoveLinkIsSkipped() throws {
+        let header = #"<div class="b-videosaves__list_item b-videosaves__list_header"><div class="td date">Дата</div><div class="td title">Название</div><div class="td info">Информация</div></div>"#
+        let view = ##"<div class="td view"><a class="i-sprt delete" data-id="111" href="#"></a></div>"##
+        let row = #"<div class="b-videosaves__list_item" id="videosave-111"><div class="td date">10 ноября 2026</div><div class="td title"><a href="https://s.test/films/drama/1-a.html">Фильм 1</a> <small>(Film 1, 2025)</small></div><div class="td info">Фильм</div>"# + view + "</div>"
+        let noRemove = row.replacingOccurrences(of: view, with: "")
+        let html = #"<html><body><div class="b-videosaves__list">"# + header + row + noRemove + "</div></body></html>"
+        XCTAssertEqual(try AccountParser().parseWatchingLaterMovies(html: html).map(\.dataId), ["111"])
+    }
+
+    func testABookmarkCategoryWithoutANumericIdIsSkipped() throws {
+        let html = ["cat-12", "nodash", "cat-x"].map {
+            #"<div class="b-favorites_content__cats_list_item" id="\#($0)"><span class="name">Категория</span></div>"#
+        }.joined()
+        XCTAssertEqual(try AccountParser().parseBookmarks(html: "<html><body>" + html + "</body></html>").map(\.id), [12])
     }
 }

@@ -3,6 +3,10 @@ import SwiftUI
 /// The tabs, so an hdr:// link knows which one is on screen.
 enum AppTab: Hashable {
     case home, catalog, profile, search
+    #if os(macOS)
+    /// The Mac sidebar's «Медиатека» (ContentViewMac).
+    case watchLater, bookmarks, updates, downloads
+    #endif
 
     /// Its link in TabLinks.
     var link: WritableKeyPath<TabLinks, TabLinks.Link> {
@@ -11,6 +15,12 @@ enum AppTab: Hashable {
         case .catalog: \.catalog
         case .profile: \.profile
         case .search: \.search
+        #if os(macOS)
+        case .watchLater: \.watchLater
+        case .bookmarks: \.bookmarks
+        case .updates: \.updates
+        case .downloads: \.downloads
+        #endif
         }
     }
 }
@@ -26,21 +36,25 @@ struct TabLinks {
     }
 
     var home = Link(), catalog = Link(), profile = Link(), search = Link()
+    #if os(macOS)
+    var watchLater = Link(), bookmarks = Link(), updates = Link(), downloads = Link()
+    #endif
 
     mutating func open(_ id: String, in tab: AppTab) {
         self[keyPath: tab.link] = Link(isPresented: true, id: id)
     }
 }
 
-/// Tab bar on iPhone, ContentViewIpad otherwise (0x1000891a8; tabs 0x100089784, legacy tabs 0x10008a6b8).
+/// Tab bar on iPhone, ContentViewIpad otherwise, ContentViewMac's sidebar on macOS 15 and later (0x1000891a8; tabs
+/// 0x100089784, legacy tabs 0x10008a6b8).
 struct ContentView: View {
     @State private var tab = AppTab.home
     @State private var links = TabLinks()
 
     var body: some View {
         Group {
-            if UIDevice.current.userInterfaceIdiom == .phone {
-                if #available(iOS 26, *) {
+            if Platform.usesCompactLayout {
+                if #available(iOS 26, macOS 26, *) {
                     AnyView(TabView(selection: $tab) {
                         Tab("Home", systemImage: "house", value: AppTab.home) {
                             HomeView(isPresented: $links.home.isPresented, id: $links.home.id)
@@ -73,7 +87,15 @@ struct ContentView: View {
                     }
                 }
             } else {
+                #if os(macOS)
+                if #available(macOS 15, *) {
+                    ContentViewMac(tab: $tab, links: $links)
+                } else {
+                    ContentViewIpad(tab: $tab, links: $links)
+                }
+                #else
                 ContentViewIpad(tab: $tab, links: $links)
+                #endif
             }
         }
         // 1.6.0's onOpenURL (0x1000feaa0) sat on the scene and set the app-wide pair.

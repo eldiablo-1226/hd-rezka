@@ -6,12 +6,15 @@ struct PlayerSettingsView: View {
     @Binding var useInfuse: Bool
     @Binding var autoplayNextEpisode: Bool
     @Binding var preferredQuality: PlayerQualityPreference
+    @AppStorage("forcePlayerLandscape") private var forcePlayerLandscape: Bool = true
 
     var body: some View {
         // improvement: no NavigationStack of its own; the screen is pushed onto Profile's stack.
         Group {
             VStack {
                 Form {
+                    // The notch is the iPhone's; the Mac's player is a window.
+                    #if os(iOS)
                     Section(header: Label("key_safe_area_header", systemImage: "iphone"),
                             footer: Text("key_safe_area_footer")) {
                         Toggle(isOn: $hideNotch) {
@@ -24,6 +27,14 @@ struct PlayerSettingsView: View {
                             Spacer()
                         }
                     }
+                    if Platform.idiom == .phone {
+                        Section(footer: Text("key_force_landscape+description")) {
+                            Toggle(isOn: $forcePlayerLandscape) {
+                                Text("key_force_landscape")
+                            }
+                        }
+                    }
+                    #endif
                     Section(footer: Text("key_autoplay_next+description")) {
                         Toggle(isOn: $autoplayNextEpisode) {
                             Text("key_autoplay_next")
@@ -43,6 +54,7 @@ struct PlayerSettingsView: View {
                         }
                     }
                 }
+                .micaBackground(grouped: true)
             }
             .navigationTitle("key_player")
         }

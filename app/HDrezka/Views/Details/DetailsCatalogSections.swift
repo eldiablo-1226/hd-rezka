@@ -25,6 +25,79 @@ struct DetailsCatalogSections: View {
             if let lists = detail.lists, !lists.isEmpty {
                 section("key_lists") { listChips(lists) }
             }
+            if !detail.watchAlso.isEmpty {
+                section("key_watch_also") { watchAlsoRow }
+            }
+            if !collections.isEmpty {
+                section("key_collections") {
+                    chips(collections) { collection, lineLimit in
+                        NavigationLink {
+                            collectionGrid(collection)
+                        } label: {
+                            chipLabel(collection.name, lineLimit: lineLimit)
+                        }
+                        .chipStyle()
+                    }
+                }
+            }
+            if !detail.genres.isEmpty {
+                section("key_genres") {
+                    chips(detail.genres) { genre, lineLimit in
+                        NavigationLink {
+                            CatalogListingView(title: genre.name, path: genrePath(genre))
+                        } label: {
+                            chipLabel(genre.name, lineLimit: lineLimit)
+                        }
+                        .chipStyle()
+                    }
+                }
+            }
+        }
+    }
+
+    private struct CollectionChip: Identifiable {
+        let id: String  // the collection's slug, e.g. "317-ekranizacii-literaturnyh-proizvedeniy"
+        let name: String
+    }
+
+    /// improvement: the title's collections, by name. shortcut: `detail.collections` is a dictionary, so the page's own
+    /// order is lost; sorting by name is stable but not the site's order. Upgrade by keeping the order in the model.
+    private var collections: [CollectionChip] {
+        (detail.collections ?? [:]).compactMap { key, name in
+            URL(string: key).map { CollectionChip(id: $0.lastPathComponent, name: name) }
+        }
+        .sorted { $0.name < $1.name }
+    }
+
+    @ViewBuilder
+    private func collectionGrid(_ collection: CollectionChip) -> some View {
+        if Platform.usesCompactLayout {
+            CollectionsMovieListViewComponent(id: collection.id, name: collection.name)
+        } else {
+            CollectionsMovieListViewComponentIpad(name: collection.name, id: collection.id)
+        }
+    }
+
+    /// A genre's id is its link; a «Каталог» listing's path has no leading slash and ends in one.
+    private func genrePath(_ genre: MovieGenre) -> String {
+        genre.id.removeMirror().trimmingCharacters(in: CharacterSet(charactersIn: "/")) + "/"
+    }
+
+    /// The site's related titles as a poster row, like a person's career block without «Все».
+    private var watchAlsoRow: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            LazyHStack {
+                ForEach(Array(detail.watchAlso.enumerated()), id: \.element.id) { index, movie in
+                    CardLink(id: movie.id) {
+                        DetailsView(id: movie.id, preview: movie)
+                    } label: {
+                        TitleCardComponent(model: movie, fillsColumn: false)
+                    }
+                    .filmLinkMenu(movie.id)
+                    .padding(.leading)
+                    .cascade(index)
+                }
+            }
         }
     }
 
@@ -90,15 +163,19 @@ struct DetailsCatalogSections: View {
     /// improvement: HFlow lays chips out at their one-line width, so the longest list name ran past the screen at
     /// large text sizes and dragged the page with it. Chips now stop at the column's width; accessibility sizes stack them.
     private func listChips(_ lists: [MovieList]) -> some View {
+        chips(lists) { list, lineLimit in listChip(list, lineLimit: lineLimit) }
+    }
+
+    private func chips<Item: Identifiable, Chip: View>(_ items: [Item], @ViewBuilder chip: @escaping (Item, Int?) -> Chip) -> some View {
         Group {
             if typeSize.isAccessibilitySize {
                 VStack(alignment: .leading, spacing: DesignTokens.space8) {
-                    ForEach(lists) { list in listChip(list, lineLimit: nil) }
+                    ForEach(items) { item in chip(item, nil) }
                 }
             } else {
                 HFlow(spacing: DesignTokens.space8) {
-                    ForEach(lists) { list in
-                        listChip(list, lineLimit: 1)
+                    ForEach(items) { item in
+                        chip(item, 1)
                             .frame(maxWidth: listsWidth > 0 ? listsWidth : nil, alignment: .leading)
                     }
                 }
@@ -117,14 +194,25 @@ struct DetailsCatalogSections: View {
         Button {
             openList(list)
         } label: {
-            Text(list.name)
-                .lineLimit(lineLimit)
-                .multilineTextAlignment(.leading)
+            chipLabel(list.name, lineLimit: lineLimit)
         }
-        .font(.subheadline)
-        .secondaryButtonStyle()
-        .buttonBorderShape(.capsule)
-        .tint(.primary)
+        .chipStyle()
+    }
+
+    private func chipLabel(_ name: String, lineLimit: Int?) -> some View {
+        Text(name)
+            .lineLimit(lineLimit)
+            .multilineTextAlignment(.leading)
+    }
+}
+
+private extension View {
+    /// DESIGN.md's chip: a secondary button with the capsule border, tinted primary, subheadline.
+    func chipStyle() -> some View {
+        font(.subheadline)
+            .secondaryButtonStyle()
+            .buttonBorderShape(.capsule)
+            .tint(.primary)
     }
 }
 
@@ -138,7 +226,7 @@ private struct TrailerTile: View {
     @State private var isLoaded = false
     @State private var isStarting = false
     @Environment(\.openURL) private var openURL
-    private let playsInPlace = UIDevice.current.userInterfaceIdiom != .phone
+    private let playsInPlace = !Platform.usesCompactLayout
 
     init(id: String) {
         self.id = id
@@ -172,6 +260,7 @@ private struct TrailerTile: View {
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: DesignTokens.radiusButton, style: .continuous))
+            .elevation(RoundedRectangle(cornerRadius: DesignTokens.radiusButton, style: .continuous))
             // One subscription each for the tile's life, and only a pending tap reacts. The player's publishers are
             // rebuilt on every access and replay their last value, so `onReceive` ran it again on each redraw: an embed
             // error opened YouTube twice, then again while scrolling.
@@ -219,7 +308,7 @@ private struct TrailerTile: View {
                         image.resizable().scaledToFill()
                     } else {
                         // Opaque: on iPhone the web view sits right behind it.
-                        Rectangle().fill(Color(uiColor: .secondarySystemBackground))
+                        Rectangle().fill(Color.platformSecondaryBackground)
                     }
                 }
             }
@@ -232,7 +321,7 @@ private struct TrailerTile: View {
     // alike; the 45% black disc vanished on dark ones.
     @ViewBuilder
     private var playBadge: some View {
-        if #available(iOS 26.0, *) {
+        if #available(iOS 26.0, macOS 26.0, *) {
             Image(systemName: "play.fill")
                 .font(.title)
                 .opacity(isStarting ? 0 : 1)

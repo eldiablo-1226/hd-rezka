@@ -9,12 +9,15 @@ class CustomAVAssetResourceLoaderDelegate: NSObject, AVAssetResourceLoaderDelega
     private let extInfPrefix = "#EXTINF:"
     private var m3u8: URL
     private var subtitles: [MovieSubtitles]
+    /// The language tag (as in LANGUAGE, "uk" for the site's "ua") of the track to turn on at the start; nil leaves every track off.
+    private let selected: String?
     private(set) var m3u8String: String?
     private(set) var playlistDuration: Double = 0
 
-    init(m3u8: URL, subtitles: [MovieSubtitles]) {
+    init(m3u8: URL, subtitles: [MovieSubtitles], selected: String? = nil) {
         self.m3u8 = m3u8
         self.subtitles = subtitles
+        self.selected = selected
         super.init()
     }
 
@@ -35,18 +38,26 @@ class CustomAVAssetResourceLoaderDelegate: NSObject, AVAssetResourceLoaderDelega
         }
     }
 
+    /// improvement: what the media playlist request gave. An answer outside 2xx (an expired link's 403 page, a 404) is
+    /// an error, not a playlist; 1.6.0 parsed the error page and AVFoundation failed with no reason.
+    static func playlistData(data: Data?, response: URLResponse?, error: Error?) -> Result<Data, Error> {
+        if let error { return .failure(error) }
+        if let status = (response as? HTTPURLResponse)?.statusCode, !(200..<300).contains(status) {
+            return .failure(URLError(.badServerResponse))
+        }
+        guard let data, !data.isEmpty else { return .failure(URLError(.zeroByteResource)) }
+        return .success(data)
+    }
+
     func handleMainRequest(_ loadingRequest: AVAssetResourceLoadingRequest) -> Bool {
-        let task = URLSession.shared.dataTask(with: m3u8) { [weak self] data, _, error in
-            if let error {
+        let task = URLSession.shared.dataTask(with: m3u8) { [weak self] data, response, error in
+            switch Self.playlistData(data: data, response: response, error: error) {
+            case .failure(let error):
                 loadingRequest.finishLoading(with: error)
-                return
+            case .success(let data):
+                self?.processPlaylistWithData(data)
+                self?.finishRequestWithMainPlaylist(loadingRequest)
             }
-            guard let data else {
-                loadingRequest.finishLoading(with: nil)
-                return
-            }
-            self?.processPlaylistWithData(data)
-            self?.finishRequestWithMainPlaylist(loadingRequest)
         }
         task.resume()
         return true
@@ -65,7 +76,9 @@ class CustomAVAssetResourceLoaderDelegate: NSObject, AVAssetResourceLoaderDelega
     func getMainm3u8() -> String {
         var playlist = "#EXTM3U\n"
         for subtitle in subtitles {
-            playlist += "#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"subs\",NAME=\"\(subtitle.name)\",DEFAULT=NO,AUTOSELECT=NO,FORCED=NO,URI=\"subtitlesm3u8://\(subtitle.lang)\",LANGUAGE=\"\(subtitle.lang.replacingOccurrences(of: "ua", with: "uk"))\"\n"
+            let tag = subtitle.lang.replacingOccurrences(of: "ua", with: "uk")
+            let on = selected != nil && tag == selected ? "YES" : "NO"  // HLS: DEFAULT=YES needs AUTOSELECT=YES
+            playlist += "#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"subs\",NAME=\"\(subtitle.name)\",DEFAULT=\(on),AUTOSELECT=\(on),FORCED=NO,URI=\"subtitlesm3u8://\(subtitle.lang)\",LANGUAGE=\"\(tag)\"\n"
         }
         playlist += subtitles.isEmpty
             ? "#EXT-X-STREAM-INF:BANDWIDTH=1280000,CLOSED-CAPTIONS=NONE\nfragmentsm3u8://foo"

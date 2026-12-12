@@ -52,7 +52,7 @@ struct CatalogMenu: View {
         }
         .buttonStyle(.plain)
         // As the iPad sidebar's links: a pointer highlights the row.
-        .hoverEffect(.highlight)
+        .highlightHoverEffect()
     }
 }
 

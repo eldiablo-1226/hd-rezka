@@ -1,5 +1,7 @@
 # HDRezka.ipa — карта реверса
 
+Всё ниже про 1.6.0 (570), кроме раздела «Версия 1.6.1».
+
 Статический анализ, приложение не запускалось. Всё, что ниже, взято из самого бинаря и ресурсов; где это вывод, а не факт, так и помечено.
 
 ## Что это за IPA
@@ -65,6 +67,19 @@ Raw-значения enum'ов взяты из таблиц `_findStringSwitchCa
 | SwiftSoup | 2.6.1 | `hasClass` работает на `String` и сравнивает атрибут класса целиком; void-теги выводятся как `<br>` |
 | Nuke | 12.8.0 | В бинаре нет проверок изоляции Swift 6. Версия 12.9 собирается в режиме Swift 6, и её `LazyImage` роняет приложение, когда список обновляется не на главном потоке |
 | YouTubePlayerKit 1.9.0, AlertKit 5.1.10, SwiftUI-Flow 1.7.0 | — | Совпадают по API, отдельной сверки не было |
+
+## Версия 1.6.1 (580): что изменилось против 1.6.0 (разобрано 2026-12-10)
+IPA пришёл из Telegram, `cryptid 0`, без подписи. Символы вырезаны (7,1 МБ вместо 15,6), метаданные типов остались. SHA-256 бинарника `7badbfe6beb30ee7583f23595ef666ed2abb5263197cb7469773fd561cb5e956`. Сверены бандлы, строки, метаданные типов, C-строки, селекторы и короткие строки из инструкций; код без новых строк и типов мог измениться незаметно. Адреса ниже из бинарника 1.6.1.
+
+- **Комментарии** (`Comment`, `CommentsView`, `CommentsViewModel`, `CommentReportSheet`, `SpoilerView`).
+  - Страница: GET `/ajax/get_comments/?news_id=<номер>&cstart=<страница>&t=<секунды>&type=0&comment_id=0&skin=hdrezka` (`0x1000299e0`), ответ `{"comments": "<html>", "navigation": …, "last_update_id": …}`. Гостю отвечает. За последней страницей `comments` пустая; на неверный `news_id` приходит текст `Hacking attempt! :#4`. Проверено на живом сайте.
+  - Разметка (`0x1000ded84`): `li.comments-tree-item[data-id][data-indent]`, ответы вложены в тот же `li`; внутри `#comment-id-<id>` лежат `.name`, `.date` («оставлен …»), `.ava img`, `.text`, `.b-comment__like_it[data-likes_num]`. Классы: `disabled` — лайк уже стоит, `self-disabled` — свой комментарий, `guest` — нет входа, `b-comment__admin` у блока. Спойлер — пара `.title_spoiler` и `.text_spoiler`.
+  - Лайк: `/engine/ajax/comments_like.php`, поле `id`; 1.6.1 шлёт POST (`0x10002a2b4`), скрипт сайта script.673.js — GET. Ответ `{"success", "count", "type": "plus"|"minus"}`.
+  - Жалоба: POST `/engine/ajax/complaint.php`, поля `id`, `issue_id`, `text`, `action=comments` (`0x10002aac8`). Номера причин из script.673.js: 1 мат, 2 оскорбление, 3 флуд, 4 спойлер, 0 другое (текст от трёх букв).
+- **«Скачать сезон»** (`SeasonDownloadPlan` в `Download.seasonPlan`): серии качаются по одной, ссылка берётся перед каждой. Если ссылка не пришла, остаток сезона молча теряется (`0x1000ca8e4`, `0x1000ca96c`).
+- **«Принудительный поворот»** (`forcePlayerLandscape`, в `registerDefaults` включён, `0x10012e6f8`): пока открыт плеер, делегат приложения разрешает только альбомную, `requestGeometryUpdate` ставит `landscapeRight` (`0x10011f1fc`).
+- **«Смотрите также»** (`.b-sidelist__holder`), ошибка разбора страницы вместо падения, уход от глобального `SharedFilmId`, смена стартовой страницы без перезапуска: у нас уже было.
+- **Домен `rezka.fi`** вместо `rezka.ag` в «Поделиться» и вместо `hdrezka.ag` в оплате. DNS ClouDNS, 179.43.189.174. Гостю без входа показывает страницу входа.
 
 ## Инструменты
 - `tools/swiftmeta.py` — парсер `__swift5_types`, `__swift5_fieldmd` и `__swift5_proto` (типы, поля, конформансы). Запуск: `python3 -I re/tools/swiftmeta.py <macho> <dyld_info -fixups> HDrezka`.

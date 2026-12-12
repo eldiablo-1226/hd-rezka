@@ -13,6 +13,8 @@ struct BookmarksSelectionListViewComponent: View {
     @Environment(\.dismiss) private var dismiss
     @State private var pending: Set<Int> = []
     @State private var failure: SaveFailure? = nil
+    /// Marks the site confirmed, for their haptic (a failure has its own).
+    @State private var saves = 0
     @State private var isCreating = false
     @State private var newName = ""
     @State private var isPresentingLogin = false
@@ -42,10 +44,13 @@ struct BookmarksSelectionListViewComponent: View {
                 }
             }
             .navigationTitle("key_bookmarks")
-            .navigationBarTitleDisplayMode(.inline)
+            .inlineNavigationTitle()
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("done") { dismiss() }
+                        #if os(macOS)
+                        .tint(Color("AccentFill"))
+                        #endif
                 }
             }
             .alert("key_new_category", isPresented: $isCreating) {
@@ -65,7 +70,9 @@ struct BookmarksSelectionListViewComponent: View {
                 }
                 .presentationDetents([.medium])
                 .presentationDragIndicator(.visible)
-                .opaqueSheetBackground()
+                .acrylicSheetBackground()
+                // Two fields and a button: a sheet of their height, not an empty half under them.
+                .macSheet(height: 340)
             }
         }
     }
@@ -85,6 +92,7 @@ struct BookmarksSelectionListViewComponent: View {
                 } label: {
                     Label("key_new_category", systemImage: "plus")
                 }
+                .textLinkStyle()
             } header: {
                 // Which film the marks belong to, so a sheet can't quietly save another one.
                 Text(title)
@@ -93,6 +101,8 @@ struct BookmarksSelectionListViewComponent: View {
                 footer
             }
         }
+        .haptic(DesignTokens.Haptics.saved, trigger: saves)
+        .haptic(DesignTokens.Haptics.refused, trigger: failure) { _, new in new != nil }
     }
 
     @ViewBuilder
@@ -103,6 +113,7 @@ struct BookmarksSelectionListViewComponent: View {
                 Text("key_bookmark_rejected")
                 Button("login") { isPresentingLogin = true }
                     .font(.footnote.weight(.semibold))
+                    .textLinkStyle()
             }
         case .network?:
             Text("key_bookmark_failed")
@@ -136,6 +147,7 @@ struct BookmarksSelectionListViewComponent: View {
             }
             .contentShape(Rectangle())
         }
+        .rowButtonStyle()
         .disabled(pending.contains(category.id))
         .accessibilityAddTraits(isOn ? [.isSelected] : [])
     }
@@ -158,7 +170,8 @@ struct BookmarksSelectionListViewComponent: View {
                 failure = reason
                 announce(reason == .rejected ? "key_bookmark_rejected" : "key_bookmark_failed")
             } else {
-                withAnimation(.default) { bookmarks[category]?.toggle() }
+                withAnimation(DesignTokens.Motion.contentChange) { bookmarks[category]?.toggle() }
+                saves += 1
             }
         }
     }
@@ -176,7 +189,7 @@ struct BookmarksSelectionListViewComponent: View {
                     announce("key_category_create_failed")
                     return
                 }
-                withAnimation(.default) { bookmarks[category] = false }
+                withAnimation(DesignTokens.Motion.contentChange) { bookmarks[category] = false }
                 toggle(category)
             } catch is SiteRefusal {
                 failure = .rejected

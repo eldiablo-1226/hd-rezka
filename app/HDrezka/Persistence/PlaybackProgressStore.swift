@@ -36,8 +36,7 @@ final class PlaybackProgressStore: ObservableObject {
         model.entities = [entity]
         container = NSPersistentContainer(name: "PlaybackProgress", managedObjectModel: model)
 
-        let storeURL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("PlaybackProgress.sqlite")
+        let storeURL = Platform.applicationSupportDirectory.appendingPathComponent("PlaybackProgress.sqlite")
         try? FileManager.default.createDirectory(at: storeURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         let description = NSPersistentStoreDescription(url: storeURL)
         description.shouldMigrateStoreAutomatically = true

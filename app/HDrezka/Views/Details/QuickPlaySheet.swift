@@ -48,21 +48,67 @@ struct QuickPlaySheet: View {
     var choice: PlaybackChoice
     @Binding var video: String
     @Binding var coverData: CoverData?
+    /// The Mac's player, which plays in this sheet: the page's title and poster for Now Playing.
+    var title = ""
+    var poster = ""
+    /// «Смотреть ▾» on the Mac.
+    var qualityOverride: String? = nil
+    /// The chosen voice acting's seasons, for autoplay across seasons.
+    var seasons: [MovieSeason]? = nil
     @AppStorage("hasPremium") var hasPremium: String = ""
     @Environment(\.dismiss) var dismiss
 
     var body: some View {
+        #if os(macOS)
+        macBody
+        #else
         NavigationStack {
             if choice.acting.isPremium && hasPremium.isEmpty {
                 PremiumUnavailableView()
             } else {
                 QualitySelectionSheet(id: id, selectedActing: choice.acting, selectedSeason: choice.season,
-                                      selectedEpisode: choice.episode, video: $video, dismiss: dismiss, coverData: $coverData)
+                                      selectedEpisode: choice.episode, video: $video, dismiss: dismiss, coverData: $coverData,
+                                      seasons: seasons)
             }
         }
         // improvement: large too, so a long quality list (up to 4K) isn't cut at half height.
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
-        .opaqueSheetBackground()
+        .acrylicSheetBackground()
+        #endif
     }
+
+    #if os(macOS)
+    /// improvement: one sheet from «Смотреть» to the picture, as large as the window. The links load in it, the quality
+    /// list stands in it when the setting asks, and the film plays where the list was. «Смотреть» opened a sheet that
+    /// closed itself and then a second one for the player.
+    private var macBody: some View {
+        ZStack {
+            Color.black
+            if let data = coverData {
+                PlayerViewComponent(url: data.body, subtitles: data.subtitles, name: title, voiceActing: data.actingName,
+                                    poster: poster, progressKey: data.progressKey, autoplay: data.autoplay,
+                                    localFileURL: nil, source: data.source, onClose: { dismiss() },
+                                    defaultSubtitle: data.defaultSubtitle)
+            } else {
+                Group {
+                    if choice.acting.isPremium && hasPremium.isEmpty {
+                        PremiumUnavailableView()
+                    } else {
+                        QualitySelectionSheet(id: id, selectedActing: choice.acting, selectedSeason: choice.season,
+                                              selectedEpisode: choice.episode, video: $video, dismiss: dismiss,
+                                              coverData: $coverData, keepsSheet: true, qualityOverride: qualityOverride, seasons: seasons)
+                    }
+                }
+                .formStyle(.grouped)
+                .frame(width: 460, height: 480)
+                .background(Color.platformGroupedBackground)
+                .clipShape(RoundedRectangle(cornerRadius: DesignTokens.radiusButton, style: .continuous))
+            }
+        }
+        // While the film plays, «Закрыть» goes with the player's own controls.
+        .macPlayerClose(autoHides: coverData != nil) { dismiss() }
+        .windowSizedSheet()
+    }
+    #endif
 }

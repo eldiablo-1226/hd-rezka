@@ -49,6 +49,7 @@ struct BookmarkMovieListView: View {
             }
             .navigationTitle(name)
         }
+        .micaBackground()
         .overlay {
             if isEmpty {
                 state

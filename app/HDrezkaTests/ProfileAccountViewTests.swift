@@ -88,6 +88,7 @@ final class ProfileAccountViewTests: XCTestCase {
 
     // MARK: ProfileView
 
+    #if os(iOS)  // the iPhone layout
     /// critique r2: «Загрузки» is a labelled row of the profile's list that says how many files are ready, signed in or
     /// not (files on the device need no account). It was an unlabelled arrow in the far corner of the bar.
     @MainActor
@@ -108,16 +109,12 @@ final class ProfileAccountViewTests: XCTestCase {
         let downloads = NSLocalizedString("Downloads", comment: "")
         for isLoggedIn in [false, true] {
             defaults.set(isLoggedIn, forKey: "isLoggedIn")
-            let host = UIHostingController(rootView: ProfileView(isPresentedDetail: .constant(false), id: .constant(""))
+            let host = HostedView(ProfileView(isPresentedDetail: .constant(false), id: .constant(""))
                 .environmentObject(manager)
                 .defaultAppStorage(defaults))
-            let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
-            window.rootViewController = host
-            window.makeKeyAndVisible()
-            host.view.layoutIfNeeded()
             RunLoop.main.run(until: Date().addingTimeInterval(0.3))
             let leaves = accessibilityLeaves(in: host.view)
-            window.isHidden = true
+            host.close()
             let row = try XCTUnwrap(leaves.first { ($0.accessibilityLabel ?? "").hasPrefix(downloads) },
                                     "signed in: \(isLoggedIn); \(leaves.map { $0.accessibilityLabel ?? "" })")
             XCTAssertGreaterThan(row.accessibilityFrame.width, 200, "signed in: \(isLoggedIn); a row, not a symbol in the bar")
@@ -125,6 +122,7 @@ final class ProfileAccountViewTests: XCTestCase {
                           "signed in: \(isLoggedIn); two files are ready: \(row.accessibilityLabel ?? "") \(row.accessibilityValue ?? "")")
         }
     }
+    #endif
 
     // MARK: DownloadRow
 

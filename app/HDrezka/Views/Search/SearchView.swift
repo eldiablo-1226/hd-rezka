@@ -36,12 +36,17 @@ struct SearchView: View {
                     suggestions
                 }
             }
+            // Every state on the screen's Mica: the hint, suggestions, results and failures alike.
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .micaBackground()
             .navigationTitle("Search")
-            .navigationBarTitleDisplayMode(.large)
+            .largeNavigationTitle()
+            // Inside the searchable, which its focus binds to.
+            .focusesSearchOnMac()
             // improvement: always shown, as in a search tab; the automatic placement collapsed the field until the page
             // was pulled down.
-            .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always))
-            .textInputAutocapitalization(.never)
+            .searchable(text: $search, placement: .alwaysShown)
+            .noAutocapitalization()
             .autocorrectionDisabled(true)
             .submitLabel(.search)
             .onSubmit(of: .search) { submitted = search }
@@ -70,11 +75,16 @@ struct SearchView: View {
                     ProgressView()
                         .frame(maxWidth: .infinity)
                         .listRowSeparator(.hidden)
+                        .listRowBackground(Color.clear)
                 }
                 ForEach(network.quickSearch) { result in
                     NavigationLink(destination: DetailsView(id: result.id)) {
                         SearchSuggestionRow(result: result)
+                            .highlightHoverEffect()
                     }
+                    .filmLinkMenu(result.id, offersActions: true)
+                    // A plain list's rows lie on the screen's Mica; their own white drew strips across it.
+                    .listRowBackground(Color.clear)
                 }
             }
             .listStyle(.plain)
@@ -194,9 +204,11 @@ extension SearchView {
         let url: String
         let query: String
         let version: String
+        /// improvement: a later results page; page 1 sends the URL as 1.6.0 did.
+        var page = 1
 
         func asURLRequest() throws -> URLRequest {
-            try siteRequest(url, .get, ["q": query], headers: siteHeaders(version: version, contentType: false))
+            try siteRequest(url, .get, page > 1 ? ["q": query, "page": String(page)] : ["q": query], headers: siteHeaders(version: version, contentType: false))
         }
 
         /// Typed into the search field (0x100070fac).
@@ -205,8 +217,8 @@ extension SearchView {
         }
 
         /// The results page after submit (0x100078448).
-        static func full(mirror: String, query: String, version: String) -> Request {
-            Request(url: "https://\(mirror)/search/?do=search&subaction=search", query: query, version: version)
+        static func full(mirror: String, query: String, version: String, page: Int = 1) -> Request {
+            Request(url: "https://\(mirror)/search/?do=search&subaction=search", query: query, version: version, page: page)
         }
     }
 

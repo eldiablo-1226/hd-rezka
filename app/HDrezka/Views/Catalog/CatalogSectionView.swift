@@ -18,7 +18,7 @@ struct CatalogSectionView: View {
                 }
                 NavigationLink {
                     CatalogListingView(title: NSLocalizedString(section.bestKey, comment: ""), subtitle: String(year),
-                                       path: section.bestPath(genre: nil, year: year))
+                                       path: section.bestPath(genre: nil, year: year), sorts: false)
                 } label: {
                     LabeledContent {
                         Text(verbatim: String(year))
@@ -43,8 +43,9 @@ struct CatalogSectionView: View {
                 }
                 NavigationLink("key_show") {
                     CatalogListingView(title: NSLocalizedString(section.bestKey, comment: ""), subtitle: bestSubtitle,
-                                       path: section.bestPath(genre: bestGenre, year: bestYear))
+                                       path: section.bestPath(genre: bestGenre, year: bestYear), sorts: false)
                 }
+                .textLinkStyle()
                 // «Показать» alone says nothing from the rotor or Voice Control.
                 .accessibilityHint(Text(LocalizedStringKey(section.findBestKey)))
             }
@@ -52,7 +53,7 @@ struct CatalogSectionView: View {
             Section("key_studios") {
                 ForEach(section.studios, id: \.self) { studio in
                     NavigationLink(studio.name) {
-                        CatalogListingView(title: studio.title ?? studio.name, path: studio.path)
+                        CatalogListingView(title: studio.title ?? studio.name, path: studio.path, sorts: false)
                     }
                 }
             }
@@ -64,6 +65,7 @@ struct CatalogSectionView: View {
                 }
             }
         }
+        .micaBackground(grouped: true)
         .navigationTitle(LocalizedStringKey(section.titleKey))
     }
 

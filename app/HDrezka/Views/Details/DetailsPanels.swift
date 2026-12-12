@@ -102,6 +102,7 @@ struct DetailsPoster: View {
         }
         .frame(width: width, height: width * 3 / 2)
         .clipShape(RoundedRectangle(cornerRadius: DesignTokens.radiusPoster, style: .continuous))
+        .posterElevation()
         .accessibilityHidden(true)
     }
 }
@@ -118,6 +119,8 @@ struct DetailsWatchPanel: View {
     var play: (PlaybackChoice) -> Void
     var download: () -> Void
     var bookmark: () -> Void
+    /// «Смотреть ▾» on the Mac: the choice in a quality picked for this play.
+    var playIn: ((PlaybackChoice, String) -> Void)? = nil
     @AppStorage("hasPremium") private var hasPremium: String = ""
     @AppStorage("preferredQuality") private var preferredQuality: PlayerQualityPreference = .ask
     @AppStorage("useInfuse") private var useInfuse: Bool = false
@@ -125,6 +128,9 @@ struct DetailsWatchPanel: View {
     /// is back on screen, so «Смотреть» stayed until something else redrew the page.
     @ObservedObject private var progress = PlaybackProgressStore.shared
     @State private var showsAllVoices = false
+    /// The user's own changes of voice acting, season and episode, for their haptic: the selection also changes by
+    /// itself, as the page opens and after the player.
+    @State private var choices = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// Within working memory; the rest is one tap away.
@@ -138,7 +144,15 @@ struct DetailsWatchPanel: View {
                 notice(systemImage: "globe", text: "Video is unavailable in this region")
             } else {
                 // The action first, so it stays in the first viewport; below it, what changes it.
+                #if os(macOS)
+                HStack(spacing: DesignTokens.space8) {
+                    primaryButton
+                    qualityMenu
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                #else
                 primaryButton
+                #endif
                 secondaryActions
                 if selection.isSeries {
                     episodePickers
@@ -157,6 +171,7 @@ struct DetailsWatchPanel: View {
                 secondaryActions
             }
         }
+        .haptic(DesignTokens.Haptics.choice, trigger: choices)
     }
 
     // MARK: voice actings
@@ -175,6 +190,7 @@ struct DetailsWatchPanel: View {
                 VoiceActingRow(acting: acting, percent: signals.percent(for: acting),
                                isChosen: acting == selection.acting,
                                isLocked: acting.isPremium && hasPremium.isEmpty) {
+                    if acting != selection.acting { choices += 1 }
                     Task { await selection.select(acting) }
                 }
                 if acting.rowID != visible.last?.rowID {
@@ -183,11 +199,11 @@ struct DetailsWatchPanel: View {
             }
             if ordered.count > Self.voiceRows {
                 Button {
-                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { showsAllVoices.toggle() }
+                    withAnimation(DesignTokens.Motion.animation(DesignTokens.Motion.smooth, reduceMotion: reduceMotion)) { showsAllVoices.toggle() }
                 } label: {
                     (showsAllVoices ? Text("key_fewer_voices") : Text("key_all_voices \(ordered.count)"))
                         .font(.subheadline.weight(.medium))
-                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        .frame(maxWidth: .infinity, minHeight: DesignTokens.minTarget, alignment: .leading)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -218,7 +234,9 @@ struct DetailsWatchPanel: View {
     private var seasonPicker: some View {
         Menu {
             Picker("season", selection: Binding(get: { selection.season?.id ?? "" }, set: { id in
-                if let season = selection.seasons?.first(where: { $0.id == id }) { selection.select(season: season) }
+                guard let season = selection.seasons?.first(where: { $0.id == id }) else { return }
+                if season != selection.season { choices += 1 }
+                selection.select(season: season)
             })) {
                 ForEach(selection.seasons ?? [], id: \.id) { season in
                     Text(EpisodeNames.season(season)).tag(season.id)
@@ -227,6 +245,7 @@ struct DetailsWatchPanel: View {
         } label: {
             menuLabel(selection.season.map(EpisodeNames.season))
         }
+        .menuLabelHasChevron()
         .accessibilityLabel(Text("season"))
         .accessibilityValue(Text(verbatim: selection.season.map(EpisodeNames.season) ?? ""))
     }
@@ -234,7 +253,9 @@ struct DetailsWatchPanel: View {
     private var episodePicker: some View {
         Menu {
             Picker("episode", selection: Binding(get: { selection.episode?.id ?? "" }, set: { id in
-                if let episode = selection.season?.episodes.first(where: { $0.id == id }) { selection.select(episode: episode) }
+                guard let episode = selection.season?.episodes.first(where: { $0.id == id }) else { return }
+                if episode != selection.episode { choices += 1 }
+                selection.select(episode: episode)
             })) {
                 ForEach(selection.season?.episodes ?? [], id: \.id) { episode in
                     Text(EpisodeNames.episode(episode)).tag(episode.id)
@@ -243,6 +264,7 @@ struct DetailsWatchPanel: View {
         } label: {
             menuLabel(selection.episode.map(EpisodeNames.episode))
         }
+        .menuLabelHasChevron()
         .accessibilityLabel(Text("episode"))
         .accessibilityValue(Text(verbatim: selection.episode.map(EpisodeNames.episode) ?? ""))
     }
@@ -253,11 +275,29 @@ struct DetailsWatchPanel: View {
             Image(systemName: "chevron.up.chevron.down")
                 .font(.caption.weight(.semibold))
         }
-        .frame(minHeight: 44)
+        .frame(minHeight: DesignTokens.minTarget)
         .contentShape(Rectangle())
     }
 
     // MARK: actions
+
+    #if os(macOS)
+    /// improvement: «Смотреть ▾» plays this time in a quality picked here, straight to the picture. The quality came
+    /// only from Settings or from a sheet that asked.
+    @ViewBuilder
+    private var qualityMenu: some View {
+        // Infuse picks its own stream and always asks for its subtitle.
+        if let playIn, !useInfuse {
+            let choice = selection.choice
+            // As tall as «Смотреть» beside it: the row is as tall as the button, and the arrow's bezel stretches.
+            QualityPullDown(qualities: PlayerQualityPreference.allCases.filter { $0 != .ask }.reversed().map(\.rawValue)) {
+                if let choice { playIn(choice, $0) }
+            }
+            .frame(width: 44)
+            .disabled(choice == nil || selection.isLoadingSeasons)
+        }
+    }
+    #endif
 
     private var primaryButton: some View {
         let choice = selection.choice
@@ -267,7 +307,7 @@ struct DetailsWatchPanel: View {
             if let choice { play(choice) }
         }
         .disabled(choice == nil)
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: choice?.id)
+        .animation(DesignTokens.Motion.animation(DesignTokens.Motion.snappy, reduceMotion: reduceMotion), value: choice?.id)
     }
 
     /// The page's «Продолжить с 23:14 … до 1080p» over «Сезон 2, Серия 8 · HDrezka Studio»: the resume point joins the
@@ -313,7 +353,7 @@ struct DetailsWatchPanel: View {
     private func secondaryLabel(_ key: LocalizedStringKey, systemImage: String) -> some View {
         Label(key, systemImage: systemImage)
             .font(.subheadline.weight(.medium))
-            .frame(maxWidth: .infinity, minHeight: 44)
+            .frame(maxWidth: .infinity, minHeight: DesignTokens.minTarget)
     }
 
     private func notice(systemImage: String, text: LocalizedStringKey) -> some View {
@@ -367,11 +407,12 @@ struct VoiceActingRow: View {
             .font(.body)
             .foregroundStyle(Color.primary)
             .padding(.vertical, DesignTokens.space8 + 2)
-            // critique r3: 44 pt with the padding, as Settings' selection rows; at 40 pt a miss picked the neighbour.
-            .frame(minHeight: 44)
+            // critique r3: 44 pt with the padding on iOS, as Settings' selection rows; at 40 pt a miss picked the neighbour.
+            .frame(minHeight: DesignTokens.minTarget)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .highlightHoverEffect()
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(isChosen ? [.isSelected] : [])
         .accessibilityHint(isLocked ? Text("key_premium_only") : Text(verbatim: ""))
@@ -433,11 +474,16 @@ struct PrimaryActionButton: View {
                 Spacer(minLength: 0)
             }
             .padding(.vertical, DesignTokens.space4)
-            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .frame(maxWidth: .infinity, minHeight: DesignTokens.minTarget, alignment: .leading)
         }
         .primaryButtonStyle()
         .buttonBorderShape(.roundedRectangle(radius: DesignTokens.radiusButton))
+        #if os(macOS)
+        // Its two lines already make it the page's tallest control; the large size added a fingertip's padding.
+        .controlSize(.regular)
+        #else
         .controlSize(.large)
+        #endif
         // The light accent in both appearances: white on the dark accent (#FF5A26) is about 3:1, on #D92D00 about 4.9:1.
         .tint(Color("AccentFill"))
         .accessibilityLabel(accessibilityText)
@@ -482,6 +528,8 @@ struct PrimaryActionButton: View {
 /// What's needed to decide: the full description, the facts, cast, trailer, lists, the episode schedule and the
 /// franchise. 1.6.0 kept most of it behind a full-screen «больше» sheet.
 struct DetailsAboutPanel: View {
+    /// The page's URL; the parsed `detail.id` is always empty.
+    var filmId: String
     var detail: MovieDetailed
     var trailer: String?
     var openPerson: (PersonSimple) -> Void
@@ -526,7 +574,31 @@ struct DetailsAboutPanel: View {
                 }
                 .padding(.horizontal)
             }
+            if detail.commentsCount > 0 {
+                comments
+                    .padding(.horizontal)
+            }
         }
+    }
+
+    /// 1.6.1: the title's comments, last as on the site, on a page of their own.
+    private var comments: some View {
+        NavigationLink {
+            CommentsView(filmId: filmId)
+        } label: {
+            HStack(alignment: .firstTextBaseline, spacing: DesignTokens.space8) {
+                Text("key_comments")
+                    .font(.title3.bold())
+                Text(detail.commentsCount, format: .number)
+                    .foregroundStyle(.secondary)
+                Image(systemName: "chevron.right")
+                    .font(.title3.bold())
+            }
+            .frame(maxWidth: .infinity, minHeight: DesignTokens.minTarget, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(.isHeader)
     }
 
     private var description: some View {
@@ -536,12 +608,17 @@ struct DetailsAboutPanel: View {
                 .font(.body)
                 .lineLimit(folds && !isDescriptionExpanded ? 6 : nil)
                 .fixedSize(horizontal: false, vertical: true)
+                #if os(macOS)
+                // improvement: a readable line, at most about 75 characters of the Mac's 13 pt body (600 pt held 84).
+                .frame(maxWidth: 540, alignment: .leading)
+                #endif
             if folds {
                 Button(isDescriptionExpanded ? "key_read_less" : "key_read_more") {
-                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { isDescriptionExpanded.toggle() }
+                    withAnimation(DesignTokens.Motion.animation(DesignTokens.Motion.smooth, reduceMotion: reduceMotion)) { isDescriptionExpanded.toggle() }
                 }
                 .font(.subheadline.weight(.medium))
-                .frame(minHeight: 44)
+                .frame(minHeight: DesignTokens.minTarget)
+                .textLinkStyle()
             }
         }
     }
@@ -590,7 +667,7 @@ struct DetailsAboutPanel: View {
                 Label("key_episodes+schedule", systemImage: "chevron.right")
                     .labelStyle(TextFirstLabel())
                     .font(.title3.bold())
-                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .frame(maxWidth: .infinity, minHeight: DesignTokens.minTarget, alignment: .leading)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)

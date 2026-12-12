@@ -1,6 +1,7 @@
+import Alamofire
 import SwiftUI
 
-/// iPhone grid of one collection, "watching" filter, first page only.
+/// iPhone grid of one collection, "watching" filter, paged (PageCursor).
 /// improvement: skeleton cards while it loads, then the films, an empty state or the failure with Retry (1.6.0 showed a
 /// blank page until the answer and kept it on a failure).
 struct CollectionsMovieListViewComponent: View {
@@ -11,6 +12,7 @@ struct CollectionsMovieListViewComponent: View {
     /// new, empty parser, and the films vanished behind «Похоже, тут ничего нет».
     @StateObject private var collectionsParser = CollectionsParser()
     @State private var phase: CollectionLoadPhase = .loading
+    @State private var cursor = PageCursor()
 
     var body: some View {
         NavigationStack {
@@ -19,11 +21,16 @@ struct CollectionsMovieListViewComponent: View {
                     SlowLoadNotice()
                 }
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: TitleCardComponent.columnMinimum(typeSize, phone: 110)), spacing: 10)]) {
-                    ForEach(collectionsParser.moviesInCollections) { movie in
-                        NavigationLink(destination: DetailsView(id: movie.id, preview: movie)) {
+                    ForEach(Array(collectionsParser.moviesInCollections.enumerated()), id: \.element.id) { index, movie in
+                        CardLink(id: movie.id) {
+                            DetailsView(id: movie.id, preview: movie)
+                        } label: {
                             TitleCardComponent(model: movie)
+                                .onAppear {
+                                    if movie == collectionsParser.moviesInCollections.last { loadNext() }
+                                }
                         }
-                        .buttonStyle(.plain)
+                        .cascade(index)
                     }
                     if collectionsParser.moviesInCollections.isEmpty && phase == .loading {
                         ForEach(0..<12, id: \.self) { _ in
@@ -33,25 +40,39 @@ struct CollectionsMovieListViewComponent: View {
                         }
                     }
                 }
-            }
-            .padding(.horizontal)
-            .overlay {
-                if collectionsParser.moviesInCollections.isEmpty {
-                    CollectionLoadState(phase: phase) { Task { await load() } }
+                .animation(DesignTokens.Motion.smooth, value: collectionsParser.moviesInCollections.isEmpty)
+                // improvement: a later page that failed says so; Retry asks for it again.
+                if cursor.failed && !collectionsParser.moviesInCollections.isEmpty {
+                    Button("key_retry") { loadNext(retrying: true) }
+                        .secondaryButtonStyle()
+                        .tint(.primary)
+                        .padding(.vertical)
                 }
             }
-            .onLoad {
-                Task { await load() }
+            // Margins inside the scroll view: padded outside it, its scroll edge under the bar stopped 16 pt short of the
+            // screen's sides, a seam over the Mica.
+            .contentMargins(.horizontal, DesignTokens.space16, for: .scrollContent)
+            .micaBackground()
+            .overlay {
+                if collectionsParser.moviesInCollections.isEmpty {
+                    CollectionLoadState(phase: phase) { loadNext(retrying: true) }
+                }
             }
+            .onLoad { loadNext(retrying: true) }
             .navigationTitle(name)
         }
     }
 
-    private func load() async {
+    private func loadNext(retrying: Bool = false) {
+        if let page = retrying ? cursor.retry() : cursor.next() { Task { await load(page: page) } }
+    }
+
+    private func load(page: Int) async {
         if collectionsParser.moviesInCollections.isEmpty { phase = .loading }
-        phase = await CollectionLoadPhase.load {
-            try await collectionsParser.getWatchingNowMoviesInCollection(collectionId: id, page: 1)
-        } isEmpty: { collectionsParser.moviesInCollections.isEmpty }
+        let result = await loadCollectionPage(page, collectionId: id, into: collectionsParser)
+        cursor.finish(page: page, items: result.items, isEnd: result.isEnd)
+        // Only an empty grid shows the failure; a later page that failed gets the Retry row.
+        phase = result.failure.map { collectionsParser.moviesInCollections.isEmpty ? .failed($0) : .loaded } ?? .loaded
     }
 }
 
@@ -59,15 +80,19 @@ struct CollectionsMovieListViewComponent: View {
 enum CollectionLoadPhase: Equatable {
     case loading, loaded
     case failed(PageLoadFailure)
+}
 
-    @MainActor
-    static func load(_ request: () async throws -> [MovieSimple], isEmpty: () -> Bool) async -> CollectionLoadPhase {
-        do {
-            _ = try await request()
-            return .loaded
-        } catch {
-            return isEmpty() ? .failed(PageLoadFailure(error: error, statusCode: nil)) : .loaded
-        }
+/// improvement: one page of a collection's films into `parser`, as `PageCursor.finish` takes it; 1.6.0 loaded
+/// page 1 only. `failure` is nil when the page loaded.
+@MainActor
+func loadCollectionPage(_ page: Int, collectionId: String, into parser: CollectionsParser) async
+    -> (items: Int, isEnd: Bool, failure: PageLoadFailure?) {
+    do {
+        _ = try await parser.getWatchingNowMoviesInCollection(collectionId: collectionId, page: page)
+        return (parser.lastMoviesPageCount, false, nil)
+    } catch {
+        // The site's 404 past the last page ends the list (CollectionsListViewComponent.load).
+        return (0, page > 1 && (error as? AFError)?.responseCode == 404, PageLoadFailure(error: error, statusCode: nil))
     }
 }
 

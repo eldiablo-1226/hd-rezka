@@ -1,21 +1,7 @@
 import SwiftUI
+#if os(iOS)
 import UIKit
-import AlertKit
-
-/// improvement: VoiceOver reads a change that appears away from its focus, such as a footer or a slow-site line.
-/// Only while VoiceOver runs: nobody else hears it, and under XCTest the post stalled the main thread for minutes.
-@MainActor
-func announce(_ text: String.LocalizationValue) {
-    guard UIAccessibility.isVoiceOverRunning else { return }
-    UIAccessibility.post(notification: .announcement, argument: String(localized: text))
-}
-
-/// improvement: a failure toast that VoiceOver reads too; AlertKit's HUD isn't announced.
-@MainActor
-func presentFailure(_ text: String.LocalizationValue) {
-    AlertKitAPI.present(title: String(localized: text), icon: .error, style: .iOS17AppleMusic, haptic: .error)
-    announce(text)
-}
+#endif
 
 /// Runs `action` on the first `onAppear` only (0x1000dfa10).
 struct ViewDidLoadModifier: ViewModifier {
@@ -51,12 +37,6 @@ extension View {
     func secondaryButtonStyle() -> some View {
         modifier(ActionButtonStyle(isProminent: false))
     }
-
-    /// improvement: an opaque grouped ground under a list sheet. On iOS 26 a medium-detent sheet is glass, and the page's
-    /// ember «Смотреть» button showed through it as an orange band behind the title.
-    func opaqueSheetBackground() -> some View {
-        presentationBackground(Color(uiColor: .systemGroupedBackground))
-    }
 }
 
 /// Glass is a capsule, like the system's bars and segments around it. At accessibility sizes labels wrap to several
@@ -68,13 +48,25 @@ private struct ActionButtonStyle: ViewModifier {
 
     @ViewBuilder
     func body(content: Content) -> some View {
-        if #available(iOS 26.0, *) {
+        if #available(iOS 26.0, macOS 26.0, *) {
             let shape: ButtonBorderShape = typeSize.isAccessibilitySize
                 ? .roundedRectangle(radius: DesignTokens.radiusButton) : .capsule
             if isProminent {
+                #if os(macOS)
+                // improvement: the Mac's prominent glass brightened the ember fill to about 4.4:1 under white; bordered
+                // prominent draws Ember Fill as it is (about 4.8:1), as the Mac's own default buttons do.
+                content.buttonStyle(.borderedProminent).buttonBorderShape(shape)
+                #else
                 content.buttonStyle(.glassProminent).buttonBorderShape(shape)
+                #endif
             } else {
+                #if os(macOS)
+                // improvement: the Mac fills tinted glass with its tint, so the secondary buttons' `.primary` tint drew
+                // a white capsule in dark mode and a black one in light; the Mac's secondary action is a bordered one.
+                content.buttonStyle(.bordered).buttonBorderShape(shape)
+                #else
                 content.buttonStyle(.glass).buttonBorderShape(shape)
+                #endif
             }
         } else if isProminent {
             content.buttonStyle(.borderedProminent)
@@ -84,6 +76,7 @@ private struct ActionButtonStyle: ViewModifier {
     }
 }
 
+#if os(iOS)
 extension UINavigationController {
     /// Drops the pop-gesture delegate so the swipe back works with a hidden navigation bar,
     /// except on iOS 17.0–17.4 (0x1000e006c).
@@ -98,3 +91,4 @@ extension UINavigationController {
         }
     }
 }
+#endif

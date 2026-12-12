@@ -10,7 +10,12 @@ struct SeriesUpdateView: View {
 
     var body: some View {
         content
+            // Every state on the screen's Mica, not only the list.
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .micaBackground(grouped: true)
             .navigationTitle("key_series_updates")
+            .refreshCommand { await load() }
+            .reloadWhenStale { await load() }
     }
 
     @ViewBuilder
@@ -29,7 +34,9 @@ struct SeriesUpdateView: View {
                                     DetailsView(id: episode.id, opensOnWatch: true, target: episode.target)
                                 } label: {
                                     SeriesUpdateCardView(episode: episode)
+                                        .highlightHoverEffect()
                                 }
+                                .filmLinkMenu(episode.id)
                             }
                         }
                     }
@@ -42,14 +49,25 @@ struct SeriesUpdateView: View {
             PageLoadFailedView(failure: loadFailure) { self.loadFailure = nil }
         } else {
             LoadingOrb()
-                .task(priority: .userInitiated) {
-                    do {
-                        let groups = try await AccountService().getSeriesUpdates()
-                        withAnimation(.default) { updatesGroup = groups }
-                    } catch {
-                        withAnimation(.default) { loadFailure = PageLoadFailure(error: error, statusCode: nil) }
-                    }
-                }
+                .task(priority: .userInitiated) { await load() }
+        }
+    }
+
+    /// The first load fills the page or shows why it couldn't; a later one (⌘R, or back after a while on the Mac) keeps
+    /// the list until the answer and says only if it failed.
+    private func load() async {
+        do {
+            let groups = try await AccountService().getSeriesUpdates()
+            withAnimation(DesignTokens.Motion.contentChange) {
+                updatesGroup = groups
+                loadFailure = nil
+            }
+        } catch {
+            if updatesGroup == nil {
+                withAnimation(DesignTokens.Motion.contentChange) { loadFailure = PageLoadFailure(error: error, statusCode: nil) }
+            } else {
+                presentFailure("key_refresh_failed")
+            }
         }
     }
 }

@@ -6,6 +6,7 @@ import SwiftUI
 /// Music and Podcasts has one; it was an unlabelled arrow in the bar's far corner, beside the gear.
 struct ProfileView: View {
     @AppStorage("isLoggedIn") var isLoggedIn: Bool = false
+    @AppStorage("sessionExpired") var sessionExpired: Bool = false
     @AppStorage("hasPremium") var hasPremium: String = ""
     @AppStorage("mirror") var settingStore: String = DefaultSettings.mirror
     @AppStorage("remoteVersion") var remoteVersion: String = ""
@@ -25,29 +26,40 @@ struct ProfileView: View {
     @EnvironmentObject var downloadManager: DownloadManager
     @State private var isPresentingLogin = false
     @State private var isPresentingRegister = false
+    #if os(macOS)
+    @State private var isConfirmingLogout = false
+    #endif
 
     var body: some View {
         NavigationStack {
-            List {
+            sections {
                 if isLoggedIn {
                     accountSections
                 } else {
                     loginPrompt
                 }
-                // Files on this device need no account.
-                Section {
-                    NavigationLink(destination: DownloadsView()) {
-                        LabeledContent {
-                            downloadsValue
-                        } label: {
-                            Label("Downloads", systemImage: "arrow.down.circle")
-                        }
-                    }
+                #if os(macOS)
+                if Self.listsLibrary {
+                    downloadsSection
                 }
+                if isLoggedIn {
+                    logoutSection
+                }
+                #else
+                downloadsSection
+                #endif
             }
             .navigationTitle("key_profile")
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: .trailingAction) {
+                    #if os(macOS)
+                    // improvement: the Mac's settings are the app's Settings window (⌘,), not a page pushed here.
+                    SettingsLink {
+                        Label("key_settings", systemImage: "gear")
+                            .labelStyle(.iconOnly)
+                    }
+                    .help(Text("key_settings"))
+                    #else
                     // improvement: a named icon (VoiceOver read the symbol's name).
                     NavigationLink(destination:
                         SettingsView(
@@ -67,6 +79,7 @@ struct ProfileView: View {
                         Label("key_settings", systemImage: "gear")
                             .labelStyle(.iconOnly)
                     }
+                    #endif
                 }
             }
             .navigationDestination(isPresented: $isPresentingLogin) {
@@ -80,6 +93,69 @@ struct ProfileView: View {
             }
         }
     }
+
+    /// The page's sections: a list on iOS; on the Mac a grouped form, as System Settings shows an account.
+    @ViewBuilder
+    private func sections<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        #if os(macOS)
+        Form { content() }
+            .formStyle(.grouped)
+            .readableColumn()
+            .micaBackground(grouped: true)
+        #else
+        List { content() }
+        .micaBackground(grouped: true)
+        #endif
+    }
+
+    // Files on this device need no account.
+    private var downloadsSection: some View {
+        Section {
+            NavigationLink(destination: DownloadsView()) {
+                LabeledContent {
+                    downloadsValue
+                } label: {
+                    Label("Downloads", systemImage: "arrow.down.circle")
+                }
+            }
+        }
+    }
+
+    #if os(macOS)
+    /// The account's lists and «Загрузки» as rows; from macOS 15 they are the sidebar's «Медиатека» instead.
+    private static var listsLibrary: Bool {
+        if #available(macOS 15, *) { return false }
+        return true
+    }
+
+    /// The Mac's Settings window holds the app's pages, not the account: the account and its logout stay here, a row
+    /// with its button at the end, as System Settings shows an account. A lone logout button looked like a stray one.
+    private var logoutSection: some View {
+        Section {
+            LabeledContent {
+                Button("key_logout", role: .destructive) {
+                    isConfirmingLogout = true
+                }
+                .confirmationDialog("key_logout_description", isPresented: $isConfirmingLogout,
+                                    titleVisibility: .visible) {
+                    Button("key_logout", role: .destructive) {
+                        // AccountNetwork.logout drops the session cookies, then sends GET /logout with them.
+                        Task {
+                            try? await AccountService().logout()
+                        }
+                        isLoggedIn = false
+                    }
+                }
+            } label: {
+                if sessionExpired {
+                    Label("key_account", systemImage: "person.crop.circle")
+                } else {
+                    Label("key_signed_in", systemImage: "person.crop.circle.badge.checkmark")
+                }
+            }
+        }
+    }
+    #endif
 
     /// How many files are ready to watch, and the system spinner while one is on its way.
     private var downloadsValue: some View {
@@ -97,11 +173,38 @@ struct ProfileView: View {
     /// who use this app don't need.
     @ViewBuilder
     private var accountSections: some View {
+        if sessionExpired {
+            sessionExpiredSection
+        }
         if let status = PremiumStatus(raw: hasPremium) {
             Section {
                 PremiumCard(status: status)
             }
         }
+        #if os(macOS)
+        if Self.listsLibrary {
+            librarySection
+        }
+        #else
+        librarySection
+        #endif
+    }
+
+    /// improvement: the site answers this account as a guest (an expired session, or another mirror's): Profile says so
+    /// and offers «Войти снова». It said «Вход выполнен» over lists that came back empty.
+    private var sessionExpiredSection: some View {
+        Section {
+            Button("key_sign_in_again") {
+                isPresentingLogin = true
+            }
+        } header: {
+            Text("key_session_expired")
+        } footer: {
+            Text("key_session_expired_hint")
+        }
+    }
+
+    private var librarySection: some View {
         Section {
             NavigationLink(destination: WatchLaterView().environmentObject(AccountParser())) {
                 Label("key_watch_later", systemImage: "clock")

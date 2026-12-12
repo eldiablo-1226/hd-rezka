@@ -20,18 +20,25 @@ struct HomeGridViewIpad: View {
                     HomeView.listingMenu($startupPageVariation)
                         .padding(.horizontal)
                         .padding(.top, DesignTokens.space8)
-                    TitleGridComponentIpad(columns: [GridItem(.adaptive(minimum: 160), spacing: 16)], page: $page)
+                    TitleGridComponentIpad(columns: [GridItem(.adaptive(minimum: 160), spacing: 16)],
+                                           offersFilmActions: true, page: $page)
                         .onLoad { page = 1 }
                 }
             }
+            .micaBackground()
             .navigationTitle("Home")
             .onChange(of: startupPageVariation) { _, variation in
                 network.movies.removeAll()
                 HomeView.refresh(network, page: $page, variation: variation)
             }
-            // improvement: pull to refresh, as on the phone (HomeView.refresh).
-            .refreshable {
+            // improvement: pull to refresh, as on the phone (HomeView.refresh); ⌘R on the Mac.
+            .placeRefreshable {
                 refreshCount += 1
+                HomeView.refresh(network, page: $page, variation: startupPageVariation)
+                await network.nextPageArrival()
+            }
+            .reloadWhenStale {
+                refreshCount += 1  // «Досмотреть» too
                 HomeView.refresh(network, page: $page, variation: startupPageVariation)
                 await network.nextPageArrival()
             }

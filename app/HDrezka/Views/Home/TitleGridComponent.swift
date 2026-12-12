@@ -20,11 +20,13 @@ struct TitleGridComponent: View {
                     .padding(.horizontal)
             }
             LazyVGrid(columns: [GridItem(.adaptive(minimum: TitleCardComponent.columnMinimum(typeSize)), spacing: 10)]) {
-                ForEach(network.movies) { movie in
-                    NavigationLink(destination: DetailsView(id: movie.id, preview: movie)) {
+                ForEach(Array(network.movies.enumerated()), id: \.element.id) { index, movie in
+                    CardLink(id: movie.id) {
+                        DetailsView(id: movie.id, preview: movie)
+                    } label: {
                         TitleCardComponent(model: movie)
                     }
-                    .buttonStyle(.plain)
+                    .cascade(index)
                 }
                 // improvement: shimmer cards until the first page arrives (1.6.0 showed an empty screen).
                 if network.movies.isEmpty {
@@ -40,6 +42,8 @@ struct TitleGridComponent: View {
                     Color.clear.onAppear { network.fetchNextPage() }
                 }
             }
+            // The skeletons fade as the first page's cards rise into their places.
+            .animation(DesignTokens.Motion.smooth, value: network.movies.isEmpty)
             .padding()
             // ViewDidLoadModifier here (0x1000d9ff0); the iPad grid uses a plain onAppear.
             .onLoad {

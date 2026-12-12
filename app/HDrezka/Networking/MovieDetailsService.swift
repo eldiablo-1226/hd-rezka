@@ -11,6 +11,9 @@ class MovieDetailsService: ObservableObject {
         try await withCheckedThrowingContinuation { continuation in
             siteSession.request(Self.cdnSeriesURL(mirror: settingStore), method: .post, parameters: params,
                        encoder: URLEncodedFormParameterEncoder.default, headers: headers)
+                // improvement: a non-2xx answer fails with its status, so a 403 reads as «Нужен вход», not as an answer
+                // without links (which offered «Сменить зеркало»).
+                .validate(statusCode: 200..<300)
                 .responseString { response in
                     switch response.result {
                     case .success(let value): continuation.resume(returning: value)
@@ -24,6 +27,7 @@ class MovieDetailsService: ObservableObject {
     func getMovieVideo(url: String) async throws -> String {
         try await withCheckedThrowingContinuation { continuation in
             siteSession.request(url, method: .get, headers: headers)
+                .validate(statusCode: 200..<300)
                 .responseString { response in
                     switch response.result {
                     case .success(let value): continuation.resume(returning: value)
@@ -34,10 +38,18 @@ class MovieDetailsService: ObservableObject {
     }
 
     func getMovieVideo(voiceActing: MovieVoiceActing, season: MovieSeason?, episode: MovieEpisode?, id: String) async throws -> MovieVideo {
+        let answer: String
         if let url = Self.pageURL(voiceActing: voiceActing, episode: episode) {
-            return try await getMovieVideo(url: url).getMovieVideo()
+            answer = try await getMovieVideo(url: url)
+        } else {
+            answer = try await getMovieVideo(params: Self.videoParams(voiceActing: voiceActing, season: season, episode: episode, id: id))
         }
-        return try await getMovieVideo(params: Self.videoParams(voiceActing: voiceActing, season: season, episode: episode, id: id)).getMovieVideo()
+        let video = answer.getMovieVideo()
+        // improvement: a refusal with the site's reason says it, instead of an empty list (and «Сменить зеркало»).
+        if video.getAvailableQualities().isEmpty, let message = answer.siteRefusalMessage() {
+            throw VideoRefusal(message: message)
+        }
+        return video
     }
 
     func getSeriesSeasons(movieId: String, voiceActing: MovieVoiceActing) async throws -> [MovieSeason]? {
@@ -101,4 +113,9 @@ extension MovieDetailsService {
     private static func numericId(_ value: String) -> String? {
         value.components(separatedBy: "/").last?.components(separatedBy: "-").first
     }
+}
+
+/// improvement: the site refused the video and said why (`{"success":false,"message":"…"}`); PageLoadFailure shows it.
+struct VideoRefusal: Error, Equatable {
+    let message: String
 }

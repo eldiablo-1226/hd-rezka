@@ -21,6 +21,16 @@ final class ViewsD2BTests: XCTestCase {
                        id + "|111|0|0")
     }
 
+    /// What «Смотреть» plays without asking: «Смотреть ▾»'s pick on the Mac, else the preferred quality; «Спрашивать
+    /// каждый раз» asks, and so does Infuse, for its subtitle.
+    func testTheQualityToPlayWithoutAsking() {
+        XCTAssertNil(QualitySelectionSheet.qualityToPlay(override: nil, preference: .ask, useInfuse: false))
+        XCTAssertEqual(QualitySelectionSheet.qualityToPlay(override: nil, preference: .p720, useInfuse: false), "720p")
+        XCTAssertEqual(QualitySelectionSheet.qualityToPlay(override: "1080p", preference: .ask, useInfuse: false), "1080p")
+        XCTAssertEqual(QualitySelectionSheet.qualityToPlay(override: "4K", preference: .p480, useInfuse: false), "4K")
+        XCTAssertNil(QualitySelectionSheet.qualityToPlay(override: "1080p", preference: .p720, useInfuse: true))
+    }
+
     func testInfuseURL() {
         let prefix = "infuse://x-callback-url/play?x-success=some-app://x-callback-url/playbackDidFinish&x-error=some-app://x-callback-url/playbackDidFail&url="
         let video = "https://stream.example/a/720.mp4"
@@ -70,5 +80,40 @@ final class ViewsD2BTests: XCTestCase {
         XCTAssertEqual(sheet.downloadByteProgress(download(1_500_000, 3_000_000)), received + " / " + total)
         // No known size: only the received bytes.
         XCTAssertEqual(sheet.downloadByteProgress(download(1_500_000, 0)), received)
+    }
+
+    /// Opening the sheet asked for the same links twice: onAppear called loadQualities, and so did the onChange that
+    /// configure's first choice set off.
+    @MainActor
+    func testOpeningTheDownloadSheetAsksForTheLinksOnce() async {
+        let service = CountingDetailsService()
+        let first = expectation(description: "the links are asked for")
+        let second = expectation(description: "asked for again")
+        second.isInverted = true
+        service.onRequest = { count in count == 1 ? first.fulfill() : second.fulfill() }
+        let film = MovieVoiceActing(id: "205", name: "Дубляж", translatorId: "56", isCamrip: "0", isAds: "0",
+                                    isDirector: "0", isSelected: true, isPremium: false, url: nil)
+        let sheet = DownloadParamsSheet(id: "https://ijobs.app/films/action/205-golodnye-igry-2012.html",
+                                        name: "Голодные игры", poster: "", voiceActing: [film])
+            .environmentObject(service as MovieDetailsService)
+            .environmentObject(DownloadManager.shared)
+        let hosted = HostedView(sheet)
+        defer { hosted.close() }
+        await fulfillment(of: [first], timeout: 3)
+        await fulfillment(of: [second], timeout: 1)
+        XCTAssertEqual(service.videoRequests, 1)
+    }
+}
+
+/// Counts the links the download sheet asks for; never reaches the network.
+private final class CountingDetailsService: MovieDetailsService {
+    var videoRequests = 0
+    var onRequest: (Int) -> Void = { _ in }
+
+    override func getMovieVideo(voiceActing: MovieVoiceActing, season: MovieSeason?, episode: MovieEpisode?,
+                                id: String) async throws -> MovieVideo {
+        videoRequests += 1
+        onRequest(videoRequests)
+        throw URLError(.notConnectedToInternet)
     }
 }

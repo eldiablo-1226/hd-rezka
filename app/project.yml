@@ -4,6 +4,8 @@ options:
   deploymentTarget:
     # 1.6.0 ran on 16.0; Libraries.dev's root manifest needs 17.0.
     iOS: "17.0"
+    # improvement: the Mac build. Libraries.dev (ThinkingOrbsKit) needs macOS 14.
+    macOS: "14.0"
   createIntermediateGroups: true
 settings:
   base:
@@ -11,6 +13,8 @@ settings:
     SWIFT_STRICT_CONCURRENCY: minimal
     MARKETING_VERSION: "1.6.0"
     CURRENT_PROJECT_VERSION: "570"
+    # The CI run number of a published build (0 for local builds); never the bundle versions, which the User-Agent carries.
+    HDREZKA_CI_BUILD: "0"
     DEVELOPMENT_TEAM: ""
     CODE_SIGN_STYLE: Automatic
 packages:
@@ -40,9 +44,9 @@ packages:
     url: https://github.com/tevelee/SwiftUI-Flow
     from: "1.0.0"
   Libraries.dev:
-    # ThinkingOrbsKit, the loading orb. Its tags predate the root manifest, so it tracks main; Package.resolved pins it.
+    # ThinkingOrbsKit, the loading orb. Its tags predate the root manifest, so it is pinned to a commit; bump it on purpose.
     url: https://github.com/Jakubantalik/Libraries.dev
-    branch: main
+    revision: 387b049ca8fe97b5d72999b5bf61a19ab1ccff81
 targets:
   HDrezka:
     type: application
@@ -81,6 +85,7 @@ targets:
         CFBundleDevelopmentRegion: en
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        HDrezkaCIBuild: $(HDREZKA_CI_BUILD)
         LSApplicationCategoryType: public.app-category.video
         LSRequiresIPhoneOS: true
         LSSupportsOpeningDocumentsInPlace: true
@@ -106,6 +111,67 @@ targets:
           - UIInterfaceOrientationPortraitUpsideDown
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
+  # improvement: the native macOS app. Same sources as HDrezka; files that differ per platform are closed with #if os(...).
+  # The package list repeats HDrezka's: a package added there must be added here too (a Mac link error shows it).
+  # AlertKit is iOS-only, so it isn't linked here; Platform/Notice.swift draws the toasts on the Mac.
+  HDrezkaMac:
+    type: application
+    platform: macOS
+    sources:
+      - path: HDrezka
+        excludes:
+          - "**/.omc"
+          - "**/.omc/**"
+          - Info.plist
+    dependencies:
+      - package: Alamofire
+      - package: SwiftSoup
+      - package: Nuke
+        product: Nuke
+      - package: Nuke
+        product: NukeUI
+      - package: YouTubePlayerKit
+      - package: Flow
+      - package: Libraries.dev
+        product: ThinkingOrbsKit
+    settings:
+      base:
+        PRODUCT_NAME: HDrezka
+        PRODUCT_MODULE_NAME: HDrezka
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS: YES
+        GENERATE_INFOPLIST_FILE: NO
+        INFOPLIST_FILE: HDrezkaMac/Info.plist
+        # The Mac build is Russian whatever the system's language, as the site's content is; Ukrainian stays for a
+        # Ukrainian system. iOS keeps English. (A per-target exclude in `sources` splits the shared .lproj group.)
+        EXCLUDED_SOURCE_FILE_NAMES: "*/en.lproj/*"
+        # Ad-hoc: an Apple Silicon Mac doesn't launch an unsigned app.
+        CODE_SIGN_IDENTITY: "-"
+        CODE_SIGN_STYLE: Manual
+        ENABLE_HARDENED_RUNTIME: NO
+      configs:
+        # Debug (and the tests it hosts) keeps its own cookies and settings, away from the installed app's.
+        Debug:
+          PRODUCT_BUNDLE_IDENTIFIER: me.keet.HDRezka.dev
+        Release:
+          PRODUCT_BUNDLE_IDENTIFIER: me.keet.HDRezka
+    info:
+      path: HDrezkaMac/Info.plist
+      properties:
+        CFBundleDisplayName: HDrezka
+        CFBundleDevelopmentRegion: ru
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        HDrezkaCIBuild: $(HDREZKA_CI_BUILD)
+        LSApplicationCategoryType: public.app-category.video
+        LSMinimumSystemVersion: $(MACOSX_DEPLOYMENT_TARGET)
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+        CFBundleURLTypes:
+          - CFBundleTypeRole: Viewer
+            CFBundleURLName: me.keet.hdrezka
+            CFBundleURLSchemes: [hdr]
   HDrezkaTests:
     type: bundle.unit-test
     platform: iOS
@@ -121,6 +187,24 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         BUNDLE_LOADER: $(TEST_HOST)
         TEST_HOST: $(BUILT_PRODUCTS_DIR)/HDrezka.app/HDrezka
+  HDrezkaMacTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - path: HDrezkaTests
+        excludes:
+          - "**/.omc"
+          - "**/.omc/**"
+    dependencies:
+      - target: HDrezkaMac
+    settings:
+      base:
+        PRODUCT_NAME: HDrezkaMacTests
+        GENERATE_INFOPLIST_FILE: YES
+        CODE_SIGN_IDENTITY: "-"
+        CODE_SIGN_STYLE: Manual
+        BUNDLE_LOADER: $(TEST_HOST)
+        TEST_HOST: $(BUILT_PRODUCTS_DIR)/HDrezka.app/Contents/MacOS/HDrezka
 schemes:
   HDrezka:
     build:
@@ -133,3 +217,13 @@ schemes:
       region: RU
       targets:
         - HDrezkaTests
+  HDrezkaMac:
+    build:
+      targets:
+        HDrezkaMac: all
+        HDrezkaMacTests: [test]
+    test:
+      language: ru
+      region: RU
+      targets:
+        - HDrezkaMacTests

@@ -10,7 +10,7 @@ struct TitleCardComponentIpad: View {
 
     var body: some View {
         VStack {
-            LazyImage(url: URL(string: model.poster), transaction: Transaction(animation: .easeInOut)) { state in
+            LazyImage(url: URL(string: model.poster), transaction: Transaction(animation: DesignTokens.Motion.smooth)) { state in
                 if let image = state.image {
                     image
                         .resizable()
@@ -30,7 +30,7 @@ struct TitleCardComponentIpad: View {
                                 .rotationEffect(.degrees(30), anchor: .center)
                                 .offset(x: isAnimated ? 120 : -120)
                                 .blur(radius: 15)
-                                .animation(UIAccessibility.isReduceMotionEnabled ? nil : .easeOut.repeatForever(autoreverses: false).speed(0.2), value: isAnimated)
+                                .animation(Platform.isReduceMotionEnabled ? nil : DesignTokens.Motion.shimmer, value: isAnimated)
                         }
                         .onAppear { withAnimation { isAnimated = true } }
                         .transition(.asymmetric(insertion: .wipe(angle: .degrees(45), blurRadius: 10), removal: .wipe(angle: .degrees(225), blurRadius: 10)))
@@ -38,11 +38,12 @@ struct TitleCardComponentIpad: View {
             }
             .scaledToFill()
             .frame(width: 164, height: 247)
-            .clipShape(RoundedRectangle(cornerRadius: DesignTokens.radiusPoster), style: FillStyle())
+            .clipShape(RoundedRectangle(cornerRadius: DesignTokens.radiusPoster, style: .continuous))
             .overlay(alignment: .bottomLeading) {
                 TitleBadge(entity: model.entity, info: model.info)
                     .padding(DesignTokens.space4)
             }
+            .posterElevation()
             VStack(alignment: .leading) {
                 Text(model.name)
                     .font(.body)

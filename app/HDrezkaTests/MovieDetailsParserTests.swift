@@ -5,6 +5,11 @@ import SwiftSoup
 /// Fixtures are real hdrezka.ag pages from the Wayback Machine (ijobs.app answers 403 to guests on
 /// detail pages). The archive crawler is region-blocked, so both pages carry div.b-player__restricted.
 final class MovieDetailsParserTests: XCTestCase {
+    override func setUp() {
+        super.setUp()
+        keepHostAccountDefaults()
+    }
+
     private func fixture(_ name: String) throws -> String {
         let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("Fixtures/\(name)")
         return try String(contentsOf: url, encoding: .utf8)
@@ -102,6 +107,15 @@ final class MovieDetailsParserTests: XCTestCase {
         XCTAssertEqual(d.voiceActingRating?.count, 6, "one popularity row per voice acting (1.6.0 joined them into one)")
         XCTAssertNil(d.franchise)
         XCTAssertEqual(d.commentsCount, 272)
+    }
+
+    func testWatchAlsoIsReadFromTheSideList() throws {
+        let hunger = try XCTUnwrap(MovieDetailsParser().parseMovieDetails(html: film, movieId: "205").first)
+        XCTAssertEqual(hunger.watchAlso.count, 9)
+        XCTAssertEqual(hunger.watchAlso.first?.name, "Острие стрелы")
+        let hawaii = try XCTUnwrap(MovieDetailsParser().parseMovieDetails(html: series, movieId: "1").first)
+        XCTAssertEqual(hawaii.watchAlso.count, 9)
+        XCTAssertEqual(hawaii.watchAlso.first?.name, "Красавица и чудовище")
     }
 
     func testRestrictedSeriesSkipsSeasons() throws {

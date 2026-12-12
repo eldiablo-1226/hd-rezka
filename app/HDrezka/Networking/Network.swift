@@ -39,6 +39,8 @@ class Network: ObservableObject {
     /// The cards on the listing page `parse` read last: a page without any (a 403 or 5xx page sent with a body, a block
     /// page, a page past the end) doesn't count as loaded.
     private var pageCards = 0
+    /// The cards on the results page `parseSearch` read last, whether or not `search` had them already.
+    private(set) var lastSearchPageCards = 0
     /// improvement: the site page this listing pages through for «Каталог» ("films/drama/"); empty for the start page.
     let listingPath: String
 
@@ -63,7 +65,7 @@ class Network: ObservableObject {
     }
 
     /// improvement: a 404 answered with the site's own page (its header menu is on it) means the site has nothing there,
-    /// like an empty «Лучшие» year. A 404 without it comes from a host that isn't a mirror and stays a failure.
+    /// like an empty «Лучшие» year, or a title it has removed (the title page uses this too). A 404 without it comes from a host that isn't a mirror and stays a failure.
     nonisolated static func listingFailure(html: String?, error: Error?, statusCode: Int?) -> PageLoadFailure {
         statusCode == 404 && html?.contains("id=\"topnav-menu\"") == true
             ? .notFound
@@ -165,10 +167,12 @@ class Network: ObservableObject {
     }
 
     /// The first page of "last" is the start page itself; every other page is `/page/<n>/?filter=<filter>`.
-    /// A «Каталог» listing is its path, then `page/<n>/` from page 2; it takes no filter.
+    /// A «Каталог» listing is its path, then `page/<n>/` from page 2; it takes the site's sort filter
+    /// (`?filter=<filter>`) when one is given, and an empty filter keeps the site's default order and today's URLs.
     func moviesURL(page: Int, filter: String) -> String {
         if !listingPath.isEmpty {
             return "https://\(settingStore)/\(listingPath)" + (page == 1 ? "" : "page/\(page)/")
+                + (filter.isEmpty ? "" : "?filter=\(filter)")
         }
         return page == 1 && filter == "last"
             ? "https://\(settingStore)/?filter=last"
@@ -187,43 +191,55 @@ class Network: ObservableObject {
 
     /// A bookmarks category page -> appended to `bookmarks`.
     func parseBookmarks(html: String) throws -> [MovieSimple] {
-        try SwiftSoup.parse(html).getMovies()?.forEach { append($0, to: \.bookmarks) }
+        let document = try SwiftSoup.parse(html)
+        // improvement: a guest's answer (an expired session) is «Нужен вход», not «Категория пуста», and the site's own
+        // cards on that page aren't the category's: a category page is a signed-in page.
+        if document.hasGuestLoginForm() { throw SignedOutPage() }
+        try document.getMovies()?.forEach { append($0, to: \.bookmarks) }
         return bookmarks
     }
 
     /// Full search page -> appended to `search`.
     func parseSearch(html: String) throws -> [MovieSimple] {
-        try SwiftSoup.parse(html).getMovies()?.forEach { append($0, to: \.search) }
+        let cards = try SwiftSoup.parse(html).getMovies()
+        lastSearchPageCards = cards?.size() ?? 0
+        cards?.forEach { append($0, to: \.search) }
         return search
     }
 
     /// `/engine/ajax/search.php/` answer -> appended to `quickSearch`.
     func parseQuickSearch(html: String) throws -> [SearchResult] {
         try SwiftSoup.parse(html).getSearchResults()?.forEach { element in
-            var id: String?
-            do {
-                id = try element.getElementsByTag("a").first()!.attr("href")
-            } catch {
-                print("error")
-            }
-            let name = element.getNameSearch()
-            let details = element.getDetailsSearch()
-            quickSearch.append(SearchResult(id: id!, name: name!, details: details!))
+            // improvement: a suggestion without its link, name or details is skipped; 1.6.0 trapped on it.
+            guard let id = try? element.getElementsByTag("a").first()?.attr("href"),
+                  let name = element.getNameSearch(), let details = element.getDetailsSearch() else { return }
+            quickSearch.append(SearchResult(id: id, name: name, details: details))
         }
         return quickSearch
     }
 
-    /// One `div.b-content__inline_item` card. Like the original, a card with a missing field traps.
+    /// One `div.b-content__inline_item` card. improvement: a card without its address, title, details or poster is
+    /// skipped; 1.6.0 trapped on it, so one odd card took the whole list (Home included) down with it.
     private func append(_ element: Element, to list: ReferenceWritableKeyPath<Network, [MovieSimple]>) {
-        let id = element.getId()
-        let title = element.getTitle()
-        // getDetails() reads the whole link block ("<title> <year, country, genre>"), so the title is cut off.
-        let details = element.getDetails()?.replacingOccurrences(of: "\(title ?? "") ", with: "")
-        let poster = element.getPoster()
+        guard let card = Self.card(element) else { return }
         // improvement: a film listed again (overlapping pages, a search re-run on reappear) is not added twice.
-        guard !self[keyPath: list].contains(where: { $0.id == id }) else { return }
-        self[keyPath: list].append(MovieSimple(id: id!, name: title!, details: details!, poster: poster!,
-                                               entity: element.coverText("entity"), info: element.coverText("info")))
+        guard !self[keyPath: list].contains(where: { $0.id == card.id }) else { return }
+        self[keyPath: list].append(card)
+    }
+
+    /// The card's fields, or nil for an unreadable card.
+    nonisolated static func card(_ element: Element) -> MovieSimple? {
+        // getDetails() reads the whole link block ("<title> <year, country, genre>"), so the title is cut off.
+        guard let id = element.getId(), !id.isEmpty, let title = element.getTitle(),
+              let details = element.getDetails()?.replacingOccurrences(of: "\(title) ", with: ""),
+              let poster = element.getPoster() else { return nil }
+        return MovieSimple(id: id, name: title, details: details, poster: poster,
+                           entity: element.coverText("entity"), info: element.coverText("info"))
+    }
+
+    /// improvement: the cards of any page block (the title page's related titles) through the listing's reader.
+    nonisolated static func cards(in elements: Elements) -> [MovieSimple] {
+        elements.array().compactMap(card)
     }
 }
 
@@ -239,15 +255,8 @@ private extension SwiftSoup.Document {
     }
 
     func getSearchResults() -> Elements? {
-        do {
-            guard try body()!.getElementsByClass("b-search__live_section").first()?
-                .getElementsByClass("b-search__section_list").first()?.getElementsByTag("li") != nil else { return nil }
-            return try body()!.getElementsByClass("b-search__live_section").first()!
-                .getElementsByClass("b-search__section_list").first()!.getElementsByTag("li")
-        } catch {
-            print("error")
-            return nil
-        }
+        try? body()?.getElementsByClass("b-search__live_section").first()?
+            .getElementsByClass("b-search__section_list").first()?.getElementsByTag("li")
     }
 }
 
@@ -267,13 +276,8 @@ private extension Element {
     func getDetails() -> String? { linkText(tag: "div") }
 
     func getPoster() -> String? {
-        do {
-            return try getElementsByClass("b-content__inline_item-cover").first()!.getElementsByTag("a").first()!
-                .getElementsByTag("img").first()!.attr("src")
-        } catch {
-            print("error")
-            return nil
-        }
+        try? getElementsByClass("b-content__inline_item-cover").first()?.getElementsByTag("a").first()?
+            .getElementsByTag("img").first()?.attr("src")
     }
 
     /// improvement: text of `.<className>` in the card cover ("Сериал", "2 сезон, 8 серия"); nil, never a trap, when absent.
@@ -283,39 +287,23 @@ private extension Element {
     }
 
     func getNameSearch() -> String? {
-        do {
-            return try getElementsByTag("a").first()!.getElementsByClass("enty").first()!.text()
-        } catch {
-            print("error")
-            return nil
-        }
+        try? getElementsByTag("a").first()?.getElementsByClass("enty").first()?.text()
     }
 
     /// The link text without the name and the rating: " (The Matrix, 1999)".
     /// improvement: only the leading name and the trailing rating are cut; 1.6.0 cut them out of the whole line, so
     /// «1984 (Nineteen Eighty-Four, 1984)» lost its year.
     func getDetailsSearch() -> String? {
-        do {
-            let link = try getElementsByTag("a").first()!
-            let rating = try link.getElementsByClass("rating").first()?.text()
-            var details = try link.text()
-            if let name = getNameSearch(), details.hasPrefix(name) { details.removeFirst(name.count) }
-            if let rating, details.hasSuffix(rating) { details.removeLast(rating.count) }
-            return details
-        } catch {
-            print("error")
-            return nil
-        }
+        guard let link = try? getElementsByTag("a").first(), var details = try? link.text() else { return nil }
+        let rating = try? link.getElementsByClass("rating").first()?.text()
+        if let name = getNameSearch(), details.hasPrefix(name) { details.removeFirst(name.count) }
+        if let rating, details.hasSuffix(rating) { details.removeLast(rating.count) }
+        return details
     }
 
     /// First `tag` inside `.b-content__inline_item-link`; for "div" that is the link block itself.
     private func linkText(tag: String) -> String? {
-        do {
-            return try getElementsByClass("b-content__inline_item-link").first()!.getElementsByTag(tag).first()!.text()
-        } catch {
-            print("error")
-            return nil
-        }
+        try? getElementsByClass("b-content__inline_item-link").first()?.getElementsByTag(tag).first()?.text()
     }
 }
 

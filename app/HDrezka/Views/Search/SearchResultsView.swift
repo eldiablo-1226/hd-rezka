@@ -12,6 +12,12 @@ struct SearchResultsView: View {
     @State var phase: Phase = .loading
     /// Bumped by «Повторить».
     @State private var attempt = 0
+    /// improvement: the next results page, one at a time, a failed one again (`PageCursor`); 1.6.0 showed page 1 only.
+    @State private var cursor = PageCursor()
+    /// The page the next-page task asks for, and a counter that starts that task again for every request (a retried
+    /// page has the same number).
+    @State private var requestedPage = 0
+    @State private var pageRequests = 0
     let query: String
 
     var body: some View {
@@ -19,10 +25,17 @@ struct SearchResultsView: View {
         ZStack {
             if !network.search.isEmpty {
                 ScrollView {
-                    if UIDevice.current.userInterfaceIdiom == .phone {
-                        SearchGridComponent()
+                    if Platform.usesCompactLayout {
+                        SearchGridComponent(loadMore: { loadMore() })
                     } else {
-                        SearchGridComponentIpad()
+                        SearchGridComponentIpad(loadMore: { loadMore() })
+                    }
+                    // improvement: a later page that failed says so; Retry asks for it again.
+                    if cursor.failed {
+                        Button("key_retry") { loadMore(retrying: true) }
+                            .secondaryButtonStyle()
+                            .tint(.primary)
+                            .padding(.vertical)
                     }
                 }
             } else if case .failed(let failure) = phase {
@@ -44,11 +57,30 @@ struct SearchResultsView: View {
                 // The text changed meanwhile: the field shows its suggestions, and this answer is not theirs.
                 guard !Task.isCancelled else { return }
                 phase = Self.receive(html, into: network)
+                cursor = PageCursor(loaded: 1)
             } catch {
                 guard !Task.isCancelled else { return }
                 phase = .failed(PageLoadFailure(error: error, statusCode: nil))
             }
         }
+        .task(id: pageRequests) {
+            guard pageRequests > 0, requestedPage > 1 else { return }
+            let page = requestedPage
+            do {
+                let html = try await siteString(SearchView.Request.full(mirror: settingStore, query: query,
+                                                                        version: remoteVersion, page: page).asURLRequest())
+                guard !Task.isCancelled else { return }
+                let more = Self.receiveMore(html, into: network)
+                cursor.finish(page: page, items: more.items, isEnd: more.isEnd)
+            } catch {
+                guard !Task.isCancelled else { return }
+                cursor.finish(page: page, items: 0, isEnd: (error as? AFError)?.responseCode == 404)
+            }
+        }
+    }
+
+    private func loadMore(retrying: Bool = false) {
+        if let page = retrying ? cursor.retry() : cursor.next() { requestedPage = page; pageRequests += 1 }
     }
 
     enum Phase: Equatable {
@@ -64,6 +96,15 @@ struct SearchResultsView: View {
         guard (try? network.parseSearch(html: html)) != nil,
               !network.search.isEmpty || html.contains("id=\"topnav-menu\"") else { return .failed(.other) }
         return .loaded
+    }
+
+    /// improvement: a later results page appended to `network.search` (1.6.0 showed page 1 only): its cards for
+    /// `PageCursor.finish`, and whether it is the site's own page without any, which ends the results.
+    @MainActor
+    static func receiveMore(_ html: String, into network: Network) -> (items: Int, isEnd: Bool) {
+        _ = try? network.parseSearch(html: html)
+        let items = network.lastSearchPageCards
+        return (items, items == 0 && html.contains("id=\"topnav-menu\""))
     }
 
     /// The results request as sent (checked by ShellCatalogViewTests).

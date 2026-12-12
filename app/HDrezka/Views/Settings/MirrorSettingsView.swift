@@ -42,6 +42,7 @@ struct MirrorSettingsView: View {
                         }
                         .contentShape(Rectangle())
                     }
+                    .rowButtonStyle()
                     .accessibilityAddTraits(known.host == mirror ? [.isSelected] : [])
                 }
             } header: {
@@ -52,9 +53,9 @@ struct MirrorSettingsView: View {
             Section {
                 TextField("key_mirror_custom_placeholder", text: $text)
                     // Not .URL: that keyboard follows the Russian layout, and a host typed in it comes out Cyrillic.
-                    .keyboardType(.asciiCapable)
+                    .asciiKeyboard()
                     .textContentType(.URL)
-                    .textInputAutocapitalization(.never)
+                    .noAutocapitalization()
                     .autocorrectionDisabled(true)
                     .submitLabel(.done)
                     .onSubmit(save)
@@ -68,6 +69,7 @@ struct MirrorSettingsView: View {
                     .foregroundStyle(isInvalid ? Color.red : Color.secondary)
             }
         }
+        .micaBackground(grouped: true)
         .navigationTitle("key_mirror")
         .onAppear {
             // A mirror from the list is checked there; the field holds only an address of one's own.
@@ -93,7 +95,12 @@ struct MirrorSettingsView: View {
         mirror = host
         text = DefaultSettings.knownMirrors.contains { $0.host == host } ? "" : host
         onSave?()
+        #if os(macOS)
+        // The Mac's Settings window stays open after a save, as Mac settings do; the error screen's sheet closes.
+        if onSave != nil { dismiss() }
+        #else
         dismiss()
+        #endif
     }
 
     /// The bare host of what the user typed ("https://HDRezka.ag/films" -> "hdrezka.ag"), or nil when it is not one.

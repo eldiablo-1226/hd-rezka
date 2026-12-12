@@ -15,6 +15,18 @@ final class ShellCatalogViewTests: XCTestCase {
         XCTAssertNil(HDRezkaApp.filmURL(fromDeepLink: URL(string: "hdr://")!))
     }
 
+    func testOnlyATitleAddressOpens() {
+        for path in ["films/fiction/646-matrica-1999", "series/drama/1605-gavayi-5-0", "cartoons/comedy/1-a", "animation/fantasy/2-b"] {
+            XCTAssertEqual(HDRezkaApp.filmURL(fromDeepLink: URL(string: "hdr://" + path)!), "https://ijobs.app/\(path).html", path)
+        }
+        for link in ["hdr://films/fiction/646-matrica-1999?page=2", "hdr://films/fiction/646-matrica-1999#top", "hdr://films/fiction",
+                     "hdr://films/fiction/646-matrica-1999/more", "hdr://films/fiction/646-matrica-1999/",
+                     "hdr://news/fiction/646-matrica-1999", "hdr://films/fiction/646-matrica%201999", "hdr://films/../646-matrica-1999"] {
+            guard let url = URL(string: link) else { XCTFail("not a URL: " + link); continue }
+            XCTAssertNil(HDRezkaApp.filmURL(fromDeepLink: url), link)
+        }
+    }
+
     func testShareLinks() {
         XCTAssertEqual(ShareButton.siteLink(filmPage), "https://rezka.ag/films/fiction/646-matrica-1999.html")
         XCTAssertEqual(ShareButton.universalLink(filmPage), "hdr://films/fiction/646-matrica-1999")

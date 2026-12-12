@@ -18,6 +18,7 @@ struct SettingsView: View {
     @Binding var preferOriginalTitle: Bool
     @Binding var downloadDestination: DownloadDestination
     @AppStorage("isLoggedIn") var isLoggedIn: Bool = false
+    @AppStorage("updateAvailableURL") var updateAvailableURL: String = ""
     @State var isConfirmingLogout: Bool = false
 
     var body: some View {
@@ -26,6 +27,12 @@ struct SettingsView: View {
             VStack {
                 Form {
                     Section {
+                        // improvement: a newer published build, found by UpdateCheck (opt-in, once a day).
+                        if let url = URL(string: updateAvailableURL) {
+                            Link(destination: url) {
+                                Label("key_update_available", systemImage: "arrow.down.circle")
+                            }
+                        }
                         NavigationLink(destination: AppearanceSettingsView(showVotesCount: $showVotesCount, preferOriginalTitle: $preferOriginalTitle)) {
                             Label("key_appearance", systemImage: "paintbrush.pointed")
                         }
@@ -55,6 +62,11 @@ struct SettingsView: View {
                             }
                         }
                     }
+                    Section {
+                        NavigationLink(destination: LicensesView()) {
+                            Label("key_licenses", systemImage: "doc.text")
+                        }
+                    }
                     // improvement: logout here, at the end, instead of the first icon of the Profile toolbar.
                     if isLoggedIn {
                         Section {
@@ -73,10 +85,12 @@ struct SettingsView: View {
                         }
                     }
                 }
+                .micaBackground(grouped: true)
                 Spacer()
             }
             .ignoresSafeArea(.all, edges: .bottom)
             .navigationTitle("key_settings")
+            .task { await UpdateCheck.checkIfDue() }
         }
     }
 }

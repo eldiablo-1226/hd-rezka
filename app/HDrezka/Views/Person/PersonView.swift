@@ -9,6 +9,16 @@ struct PersonView: View {
     @Binding var isPresentedMoreSheet: Bool
 
     var body: some View {
+        // Every state on the screen's Mica, not only the loaded page.
+        Group {
+            states
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .micaBackground()
+    }
+
+    @ViewBuilder
+    private var states: some View {
         if personDetails != nil {
             ScrollView(.vertical, showsIndicators: false) {
                 // critique r4: the title page's header (DetailsHeaderBlock), the names at the photo's top edge.

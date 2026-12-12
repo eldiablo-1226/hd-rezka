@@ -1,4 +1,4 @@
-# Builds an unsigned IPA with app/build-ipa.sh and publishes it as a GitHub release.
+# Tests the app, builds an unsigned IPA with app/build-ipa.sh and publishes it as a GitHub release.
 name: Release IPA
 
 on:
@@ -7,28 +7,109 @@ on:
     paths: ['app/**', '.github/workflows/release-ipa.yml']
   workflow_dispatch:
 
+# One release at a time, in push order, so releases/latest is always the newest build.
+concurrency:
+  group: release-ipa
+  cancel-in-progress: false
+
+# Read-only by default; only the publish job can write.
+permissions:
+  contents: read
+
+env:
+  # The Xcode build the app is developed with (27.2, 27B52); the image's default is 27.1.
+  DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+
 jobs:
-  ipa:
-    # The Xcode build the app is developed with (27.2, 27B52); the image's default is 27.1.
+  test:
     runs-on: xcode-27
     timeout-minutes: 40
-    permissions:
-      contents: write
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: brew install xcodegen
+      - name: Make sure an iOS simulator runtime is installed
+        run: |
+          xcrun simctl list runtimes
+          xcrun simctl list runtimes | grep -q '^iOS ' || xcodebuild -downloadPlatform iOS
+      # build.sh creates a throwaway simulator named hdrezka-tests and caps each test at 120 s.
+      - run: app/build.sh ci test
+      - name: Keep the test log of a failed run
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-log
+          path: .build/*.log
+          retention-days: 7
+
+  ipa:
+    needs: test
+    runs-on: xcode-27
+    timeout-minutes: 40
+    outputs:
+      version: ${{ steps.notes.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - run: brew install xcodegen
       - run: app/build-ipa.sh
-      - name: Publish the release
         env:
-          GH_TOKEN: ${{ github.token }}
+          HDREZKA_CI_BUILD: ${{ github.run_number }}
+      # The Mac zip is a bonus: if it fails, the IPA still ships.
+      - name: Build the Mac app
+        continue-on-error: true
+        run: app/build-mac.sh
+        env:
+          HDREZKA_CI_BUILD: ${{ github.run_number }}
+      - name: Release notes and checksum
+        id: notes
         run: |
           version=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' .build/ipa/Payload/HDrezka.app/Info.plist)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          mkdir -p release
+          cp .build/ipa/HDrezka.ipa release/
+          if [ -f .build/mac/HDrezka-mac.zip ]; then cp .build/mac/HDrezka-mac.zip release/; fi
+          git log -1 --format=%s > release/title.txt
           {
             git log -1 --format=%b
             echo "Unsigned build of $GITHUB_SHA made with $(xcodebuild -version | head -1)."
             echo "Sideload it with AltStore, SideStore, Sideloadly or TrollStore, which sign it on install."
-          } > "$RUNNER_TEMP/notes.md"
-          gh release create "v$version-ci.$GITHUB_RUN_NUMBER" .build/ipa/HDrezka.ipa --target "$GITHUB_SHA" \
-            --title "$(git log -1 --format=%s)" --notes-file "$RUNNER_TEMP/notes.md"
+            echo "SHA-256: \`$(shasum -a 256 release/HDrezka.ipa | awk '{print $1}')\`"
+            if [ -f release/HDrezka-mac.zip ]; then
+              echo "Mac app, ad-hoc signed: HDrezka-mac.zip, SHA-256: \`$(shasum -a 256 release/HDrezka-mac.zip | awk '{print $1}')\`"
+            fi
+          } > release/notes.md
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release
+          path: release/
+          retention-days: 1
+      - name: Keep the build log of a failed run
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ipa-log
+          path: .build/ipa.log
+          retention-days: 7
+
+  publish:
+    needs: ipa
+    runs-on: xcode-27
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: release
+          path: release/
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.ipa.outputs.version }}
+        run: |
+          files=release/HDrezka.ipa
+          [ -f release/HDrezka-mac.zip ] && files="$files release/HDrezka-mac.zip"
+          gh release create "v$VERSION-ci.$GITHUB_RUN_NUMBER" $files --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --title "$(cat release/title.txt)" --notes-file release/notes.md

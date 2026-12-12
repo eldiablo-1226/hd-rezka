@@ -10,7 +10,7 @@ struct ContentViewIpad: View {
     @StateObject private var homeNetwork = Network()
 
     var body: some View {
-        if #available(iOS 18, *) {
+        if #available(iOS 18, macOS 15, *) {
             AnyView(TabView(selection: $tab) {
                 Tab("Home", systemImage: "house", value: AppTab.home) {
                     HomeViewIpad(isPresented: $links.home.isPresented, id: $links.home.id)
@@ -40,26 +40,27 @@ struct ContentViewIpad: View {
                             } label: {
                                 Label("Home", systemImage: "house")
                             }
-                            .hoverEffect(.highlight)
+                            .highlightHoverEffect()
                             NavigationLink {
                                 CollectionsViewIpad(isPresented: $links.home.isPresented, id: $links.home.id)
                             } label: {
                                 Label("key_catalog", systemImage: "square.grid.2x2.fill")
                             }
-                            .hoverEffect(.highlight)
+                            .highlightHoverEffect()
                             NavigationLink {
                                 SearchView(isPresented: $links.home.isPresented, id: $links.home.id)
                             } label: {
                                 Label("Search", systemImage: "magnifyingglass")
                             }
-                            .hoverEffect(.highlight)
+                            .highlightHoverEffect()
                             NavigationLink {
                                 ProfileView(isPresentedDetail: $links.home.isPresented, id: $links.home.id)
                             } label: {
                                 Label("key_profile", systemImage: "person.crop.circle")
                             }
-                            .hoverEffect(.highlight)
+                            .highlightHoverEffect()
                         }
+                        .micaBackground(grouped: true)
                     }
                 }
                 // Verbatim Text at 0x10010da44 (no LocalizedStringKey is built).

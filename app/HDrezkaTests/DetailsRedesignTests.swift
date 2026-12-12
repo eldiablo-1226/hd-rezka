@@ -220,13 +220,14 @@ final class DetailsRedesignTests: XCTestCase {
 
     // MARK: voice acting signals
 
+    #if os(iOS)  // the iPhone layout
     /// critique r3: a voice acting row is a 44 pt target (DESIGN.md `row-selection`, the HIG); at 40.7 pt a thumb's miss
     /// picked the neighbour.
     func testAVoiceActingRowIsAtLeast44PointsHigh() {
         let row = VoiceActingRow(acting: acting("1", "Дубляж"), percent: 98, isChosen: true, isLocked: false) {}
-        XCTAssertGreaterThanOrEqual(UIHostingController(rootView: row)
-            .sizeThatFits(in: CGSize(width: 370, height: CGFloat.greatestFiniteMagnitude)).height, 44)
+        XCTAssertGreaterThanOrEqual(fittingHeight(of: row, width: 370), 44)
     }
+    #endif
 
     func testPopularityMatchesNamesWithoutFlagsCaseOrRepeatedSpaces() {
         let signals = VoiceActingSignals(ratings: [MovieVoiceActingRating(name: "Украинский (1+1) 🇺🇦", percent: 0.34),
@@ -278,25 +279,26 @@ final class DetailsRedesignTests: XCTestCase {
 
     // MARK: the facts strip
 
+    #if os(iOS)  // the iPhone layout
     /// One row of equal cells only while every cell fits whole, else two by two: the cells used to shrink one by one,
     /// so at xxLarge the four values came out in four sizes.
     func testFactsWrapRatherThanShrinkWhenFourDontFitWhole() throws {
         let detail = try self.detail("details-film-hunger-games.html", id: "https://example.test/films/x.html")
         func height(_ size: DynamicTypeSize, width: CGFloat) -> CGFloat {
-            UIHostingController(rootView: InfoTabView(detail: detail).environment(\.dynamicTypeSize, size))
-                .sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude)).height
+            fittingHeight(of: InfoTabView(detail: detail).environment(\.dynamicTypeSize, size), width: width)
         }
         XCTAssertEqual(height(.large, width: 600), height(.large, width: 700), "one row when there is room")
         XCTAssertGreaterThan(height(.xxLarge, width: 280), height(.xxLarge, width: 700), "two rows, not four shrunk cells")
     }
+    #endif
 
+    #if os(iOS)  // the iPhone layout
     /// critique r1: the facts sit in the column beside the poster (App Store, the TV app), so a phone's header is no
     /// longer the poster plus the facts under it; at accessibility sizes a phone leaves them to «О фильме».
     func testFactsSitBesideThePosterAndOpenAboutAtAccessibilitySizes() throws {
         let detail = try self.detail("details-film-hunger-games.html", id: "https://example.test/films/x.html")
         func height(_ view: some View, _ size: DynamicTypeSize) -> CGFloat {
-            UIHostingController(rootView: view.environment(\.dynamicTypeSize, size))
-                .sizeThatFits(in: CGSize(width: 370, height: CGFloat.greatestFiniteMagnitude)).height
+            fittingHeight(of: view.environment(\.dynamicTypeSize, size), width: 370)
         }
         let header = DetailsHeaderBlock(detail: detail, title: detail.nameRussian, isRegular: false)
         let poster = DetailsHeaderBlock.posterWidth(.large, isRegular: false) * 3 / 2
@@ -309,6 +311,7 @@ final class DetailsRedesignTests: XCTestCase {
         XCTAssertEqual(DetailsHeaderBlock.factsPlacement(.accessibility5, isRegular: true), .beside, "an iPad has the room")
         XCTAssertEqual(DetailsHeaderBlock.posterWidth(.accessibility2, isRegular: false), 64)
     }
+    #endif
 
     /// critique r3: the cast row ends in half a face at any width and text size, as the App Store's and the TV app's
     /// shelves cut their last item; a fixed 80 pt item ended on four whole faces at 402 pt and on five at 440 pt.
@@ -328,17 +331,18 @@ final class DetailsRedesignTests: XCTestCase {
                        "four and a half faces on a 402 pt phone")
     }
 
+    #if os(iOS)  // the iPhone layout
     /// critique r4: a franchise row is a 44 pt target, as Music's library rows; the current part, which opens nothing,
     /// keeps the same height, so the rows line up.
     func testFranchiseRowsAreAtLeast44PointsHigh() {
         for current in [false, true] {
             let part = MovieFranchisePart(id: current ? "" : "https://hdrezka.ag/films/action/1-part.html",
                                           name: "Голодные игры", year: "2012 год", rating: 7.27, current: current, position: 1)
-            XCTAssertGreaterThanOrEqual(UIHostingController(rootView: FranchiseRowView(item: part))
-                .sizeThatFits(in: CGSize(width: 370, height: CGFloat.greatestFiniteMagnitude)).height, 44,
+            XCTAssertGreaterThanOrEqual(fittingHeight(of: FranchiseRowView(item: part), width: 370), 44,
                 current ? "the current part" : "a link to another part")
         }
     }
+    #endif
 
     // MARK: what the primary button says
 
@@ -406,6 +410,7 @@ final class DetailsRedesignTests: XCTestCase {
         XCTAssertEqual(NSLocalizedString("key_watch", comment: ""), "Смотреть")
     }
 
+    #if os(iOS)  // the iPhone layout
     /// After the loop (2026-11-13): «до 1080p Ultra» (critique r1) grew a series' button to three lines. At the iPhone's
     /// 370 pt, the page's button for a series, watched or resumed with a remembered quality, is as tall as a two-line one.
     func testTheSeriesButtonKeepsTwoLines() {
@@ -413,8 +418,7 @@ final class DetailsRedesignTests: XCTestCase {
                                     season: MovieSeason(id: "1", name: "Сезон 1", episodes: [], isSelected: false, url: nil),
                                     episode: MovieEpisode(id: "1", name: "Серия 1", isSelected: false, url: nil))
         func height(_ button: PrimaryActionButton) -> CGFloat {
-            UIHostingController(rootView: button.environment(\.dynamicTypeSize, .large))
-                .sizeThatFits(in: CGSize(width: 370, height: CGFloat.greatestFiniteMagnitude)).height
+            fittingHeight(of: button.environment(\.dynamicTypeSize, .large), width: 370)
         }
         let twoLines = height(PrimaryActionButton(title: "key_watch", detail: "Дубляж", systemImage: "play.fill") {})
         for resume in [nil, 41] as [Double?] {
@@ -423,7 +427,9 @@ final class DetailsRedesignTests: XCTestCase {
             XCTAssertEqual(height(button), twoLines, accuracy: 0.5, "resume: \(resume.map { "\($0)" } ?? "none")")
         }
     }
+    #endif
 
+    #if os(iOS)  // the iPhone layout
     /// The player writes its last position as it closes, and nothing else on the page changes then: the button must
     /// still turn into «Продолжить … · с 0:29» by itself.
     func testTheWatchButtonPicksUpAPositionSavedWhileItIsOnScreen() throws {
@@ -439,22 +445,19 @@ final class DetailsRedesignTests: XCTestCase {
         let panel = DetailsWatchPanel(detail: detail, selection: selection,
                                       resumeSeconds: { _ in PlaybackProgressStore.shared.time(forKey: key) },
                                       isBookmarked: false, play: { _ in }, download: {}, bookmark: {})
-        let host = UIHostingController(rootView: panel)
-        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
-        window.rootViewController = host
-        window.makeKeyAndVisible()
-        defer { window.isHidden = true }
-        host.view.layoutIfNeeded()
+        let host = HostedView(panel)
+        defer { host.close() }
         let from = String(format: NSLocalizedString("key_resume_from", comment: ""), "0:29")
         XCTAssertFalse(accessibilityLabels(in: host.view).isEmpty, "SwiftUI exposed no accessibility elements")
         XCTAssertFalse(accessibilityLabels(in: host.view).contains { $0.contains(from) })
 
         PlaybackProgressStore.shared.save(time: 29, forKey: key)
         RunLoop.main.run(until: Date().addingTimeInterval(0.3))
-        host.view.layoutIfNeeded()
+        host.layout()
         XCTAssertTrue(accessibilityLabels(in: host.view).contains { $0.contains(from) },
                       "the button still names no resume point: \(accessibilityLabels(in: host.view))")
     }
+    #endif
 }
 
 /// A reference box, so the async loader closures can record their calls.

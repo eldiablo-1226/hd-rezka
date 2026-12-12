@@ -10,6 +10,7 @@ struct ContinueWatchingRow: View {
     /// Home's pull to refresh bumps it, so the row reloads with the listing.
     var refreshToken: Int = 0
     @AppStorage("isLoggedIn") var isLoggedIn: Bool = false
+    @AppStorage("sessionExpired") private var sessionExpired: Bool = false
     @State private var items: [MovieWatchLater] = ContinueWatchingCache.load()
     /// The site answered: placeholders give way to the list, or to nothing when it's empty.
     @State private var hasAnswer = false
@@ -41,13 +42,14 @@ struct ContinueWatchingRow: View {
                             } else {
                                 // By film, not by value: a refreshed episode line must not replace the link and close
                                 // a page opened from the cached card.
-                                ForEach(items.prefix(10), id: \.id) { item in
-                                    NavigationLink {
+                                ForEach(Array(items.prefix(10).enumerated()), id: \.element.id) { index, item in
+                                    CardLink(id: item.id) {
                                         DetailsView(id: item.id, opensOnWatch: true)
                                     } label: {
                                         ContinueWatchingCard(item: item)
                                     }
-                                    .buttonStyle(.plain)
+                                    .filmLinkMenu(item.id, offersActions: true)
+                                    .cascade(index)
                                 }
                             }
                         }
@@ -59,14 +61,23 @@ struct ContinueWatchingRow: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .task(id: "\(isLoggedIn)-\(refreshToken)") {
+        // The session's state too: «Войти снова» leaves isLoggedIn as it was, and the row must load again.
+        .task(id: "\(isLoggedIn)-\(sessionExpired)-\(refreshToken)") {
             guard isLoggedIn else {
                 items = []
                 ContinueWatchingCache.clear()
                 return
             }
-            // A failed refresh keeps what is on screen; the full list has its own error state.
-            let fresh = try? await AccountParser().parseWatchingLaterMovies()
+            let fresh: [MovieWatchLater]?
+            do {
+                fresh = try await AccountParser().parseWatchingLaterMovies()
+            } catch is SignedOutPage {
+                // The site no longer knows the session: the row goes, as the guest page's empty list took it before.
+                fresh = []
+            } catch {
+                // A failed refresh keeps what is on screen; the full list has its own error state.
+                fresh = nil
+            }
             // The request doesn't stop on cancellation: an answer after a sign-out or a new account isn't written.
             guard !Task.isCancelled else { return }
             if let fresh {

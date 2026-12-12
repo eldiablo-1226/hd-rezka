@@ -1,5 +1,4 @@
 import SwiftUI
-import UIKit
 
 /// One part of a franchise, as an artist's albums in Music's library: another part is a row that opens its page (the
 /// name in `.primary`, a tertiary chevron, all of the row a 44 pt target); the part on screen opens nothing and is
@@ -16,7 +15,8 @@ struct FranchiseRowView: View {
             }
             .buttonStyle(.plain)
             // As the iPad sidebar's links: a pointer highlights the row.
-            .hoverEffect(.highlight)
+            .highlightHoverEffect()
+            .filmLinkMenu(item.id)
         } else {
             row
                 .accessibilityElement(children: .combine)
@@ -61,7 +61,7 @@ struct FranchiseRowView: View {
             .accessibilityHidden(true)
         }
         .padding(.vertical, DesignTokens.space8)
-        .frame(minHeight: 44)
+        .frame(minHeight: DesignTokens.minTarget)
         .contentShape(Rectangle())
     }
 

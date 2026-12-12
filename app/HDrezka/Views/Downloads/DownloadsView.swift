@@ -1,4 +1,7 @@
 import SwiftUI
+#if os(macOS)
+import AppKit
+#endif
 
 /// Downloads list: pause / resume / delete by swipe, finished in-app files play full screen (body 0x100100c14).
 struct DownloadsView: View {
@@ -28,6 +31,15 @@ struct DownloadsView: View {
                 // improvement: the same actions on a long press, for whoever doesn't know the swipes.
                 .contextMenu {
                     pauseOrResume(download)
+                    #if os(macOS)
+                    if let url = downloadManager.revealURL(for: download) {
+                        Button {
+                            NSWorkspace.shared.activateFileViewerSelecting([url])
+                        } label: {
+                            Label("key_show_in_finder", systemImage: "folder")
+                        }
+                    }
+                    #endif
                     Button(role: .destructive) {
                         downloadManager.delete(download)
                     } label: {
@@ -36,6 +48,8 @@ struct DownloadsView: View {
                 }
             }
         }
+        .readableColumn()
+        .micaBackground(grouped: true)
         .overlay(alignment: .center) {
             // improvement: says where downloads appear and how to start one (1.6.0: «Сейчас ничего не загружается»).
             if downloadManager.downloads.isEmpty {
@@ -44,10 +58,11 @@ struct DownloadsView: View {
             }
         }
         .navigationTitle("Downloads")
-        .fullScreenCover(item: $playing) { download in
+        .playerCover(item: $playing) { download in
             if let url = downloadManager.localURL(for: download) {
                 PlayerViewComponent(url: "", subtitles: [], name: download.title, voiceActing: download.subtitle,
-                                    poster: download.poster, progressKey: nil, autoplay: nil, localFileURL: url)
+                                    poster: download.poster, progressKey: download.progressKey, autoplay: nil, localFileURL: url,
+                                    onClose: { playing = nil })
                     .modifier(PlayerSafeArea())
                     .persistentSystemOverlays(.hidden)
             }
@@ -116,6 +131,12 @@ struct DownloadRow: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     statusLine
+                    // «Скачать сезон»: the list holds only the episode on its way, so the row says more are coming.
+                    if let plan = download.seasonPlan {
+                        Text("key_season_queue \(plan.remaining.count)")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
                 }
                 if !typeSize.isAccessibilitySize {
                     Spacer()
@@ -132,7 +153,7 @@ struct DownloadRow: View {
     }
 
     @ViewBuilder private var playSymbol: some View {
-        if download.state == .completed, download.destination == .app {
+        if download.state == .completed, download.destination.effective == .app {
             Image(systemName: "play.circle.fill")
                 .font(.title2)
                 .foregroundStyle(Color(.accent))

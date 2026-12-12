@@ -107,20 +107,22 @@ final class ViewsD1ATests: XCTestCase {
         XCTAssertEqual(TitleCardComponent.columnMinimum(.accessibility5, phone: 110), 150)
     }
 
+    #if os(iOS)  // the iPhone layout
     @MainActor
     func testACardFillsItsColumnOnlyAtAccessibilitySizes() {
         let movie = MovieSimple(id: "x", name: "Дюна: Часть вторая", details: "2024, США, Фантастика", poster: "")
         func height(_ size: DynamicTypeSize, width: CGFloat, inRow: Bool = false) -> CGFloat {
             let card = TitleCardComponent(model: movie, fillsColumn: !inRow).environment(\.dynamicTypeSize, size)
-            return UIHostingController(rootView: card)
-                .sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude)).height
+            return fittingHeight(of: card, width: width)
         }
         XCTAssertEqual(height(.large, width: 240), height(.large, width: 180), "the phone's 113 pt poster")
         XCTAssertGreaterThan(height(.accessibility2, width: 240), height(.accessibility2, width: 180))
         XCTAssertEqual(height(.accessibility2, width: 240, inRow: true), height(.accessibility2, width: 180, inRow: true),
                        "a card in a horizontal row keeps its width")
     }
+    #endif
 
+    #if os(iOS)  // the iPhone layout
     /// In the person page's horizontal row nothing gives the card a width: its text block keeps the phone's 112 pt, so
     /// a short title starts at the poster's edge instead of being centred under it.
     @MainActor
@@ -128,18 +130,16 @@ final class ViewsD1ATests: XCTestCase {
         let wasOn = try setAccessibilityAutomation(true)
         defer { _ = try? setAccessibilityAutomation(wasOn) }
         let movie = MovieSimple(id: "x", name: "Дюна", details: "2021", poster: "")
-        let host = UIHostingController(rootView: ScrollView(.horizontal) {
+        let host = HostedView(ScrollView(.horizontal) {
             HStack { TitleCardComponent(model: movie, fillsColumn: false) }
         })
-        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
-        window.rootViewController = host
-        window.makeKeyAndVisible()
-        defer { window.isHidden = true }
-        host.view.layoutIfNeeded()
+        defer { host.close() }
         let title = try XCTUnwrap(accessibilityLeaves(in: host.view).first { $0.accessibilityLabel == "Дюна" })
         XCTAssertLessThan(title.accessibilityFrame.minX, 2, "the title starts \(title.accessibilityFrame.minX) pt in")
     }
+    #endif
 
+    #if os(iOS)  // the iPhone layout
     /// critique r2: the link to a row's whole list is «Все» on Home and on a person, with a 44 pt target and a header
     /// VoiceOver can jump to. It was «Все» and «больше», each the size of its text.
     @MainActor
@@ -147,14 +147,10 @@ final class ViewsD1ATests: XCTestCase {
         let wasOn = try setAccessibilityAutomation(true)
         defer { _ = try? setAccessibilityAutomation(wasOn) }
         let movie = MovieSimple(id: "x", name: "Дюна", details: "2021", poster: "")
-        let host = UIHostingController(rootView: NavigationStack {
+        let host = HostedView(NavigationStack {
             PesonHorizontalGrid(movies: [movie], title: "key_actor", isNavigated: .constant(false))
         })
-        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
-        window.rootViewController = host
-        window.makeKeyAndVisible()
-        defer { window.isHidden = true }
-        host.view.layoutIfNeeded()
+        defer { host.close() }
         let leaves = accessibilityLeaves(in: host.view)
         let all = try XCTUnwrap(leaves.first { $0.accessibilityLabel == NSLocalizedString("key_all", comment: "") },
                                 "\(leaves.map { $0.accessibilityLabel ?? "" })")
@@ -163,6 +159,7 @@ final class ViewsD1ATests: XCTestCase {
         let header = try XCTUnwrap(leaves.first { $0.accessibilityLabel == NSLocalizedString("key_actor", comment: "") })
         XCTAssertTrue(header.accessibilityTraits.contains(.header))
     }
+    #endif
 
     // MARK: strings used by the shell, home and share views
 
@@ -176,7 +173,7 @@ final class ViewsD1ATests: XCTestCase {
                "key_mirrors_known_footer", "key_mirror_default", "key_mirror_needs_login", "key_mirror_custom",
                "key_mirror_custom_placeholder", "key_mirror_custom_footer"]
             + StartupPageVariation.allCases.map(\.rawValue)
-        for language in ["en", "ru", "uk"] {
+        for language in ShippedLanguages.all {
             let path = try XCTUnwrap(Bundle.main.path(forResource: language, ofType: "lproj"), language)
             let bundle = try XCTUnwrap(Bundle(path: path))
             for key in keys {
@@ -184,4 +181,14 @@ final class ViewsD1ATests: XCTestCase {
             }
         }
     }
+}
+
+/// The string tables a build ships. The Mac build is Russian whatever the system's language (Ukrainian for a Ukrainian
+/// one): it has no English table.
+enum ShippedLanguages {
+    #if os(macOS)
+    static let all = ["ru", "uk"]
+    #else
+    static let all = ["en", "ru", "uk"]
+    #endif
 }

@@ -35,6 +35,7 @@ struct BookmarksView: View {
                             ProgressView()
                         }
                     }
+                    .highlightHoverEffect()
                 }
                 .disabled(pending.contains(bookmark.id))
                 .moveDisabled(isReordering)
@@ -59,6 +60,7 @@ struct BookmarksView: View {
             }
             .onMove(perform: move)
         }
+        .micaBackground(grouped: true)
         .overlay {
             if bookmarks.isEmpty {
                 state
@@ -66,9 +68,9 @@ struct BookmarksView: View {
         }
         .navigationTitle("key_bookmarks")
         .task { await load() }
-        .refreshable { await load() }
+        .placeRefreshable { await load() }
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
+            ToolbarItem(placement: .trailingAction) {
                 // improvement: the bare symbol with a name; 1.6.0's plus.circle drew its own circle in the glass.
                 Button {
                     name = ""
@@ -77,8 +79,8 @@ struct BookmarksView: View {
                     Label("key_new_category", systemImage: "plus")
                 }
             }
-            ToolbarItem(placement: .topBarTrailing) {
-                EditButton()
+            ToolbarItem(placement: .trailingAction) {
+                ListEditButton()
             }
         }
         .confirmationDialog(Text("key_category_delete_title \(deleting?.name ?? "")"),
@@ -152,7 +154,7 @@ struct BookmarksView: View {
         guard let newName = Self.validName(name) else { return }
         Task {
             if let bookmark = try? await AccountService().createBookmarksCategory(name: newName) {
-                withAnimation(.default) { bookmarks.append(bookmark) }
+                withAnimation(DesignTokens.Motion.contentChange) { bookmarks.append(bookmark) }
                 phase = .loaded
             } else {
                 presentFailure("key_category_create_failed")
@@ -167,7 +169,7 @@ struct BookmarksView: View {
             let renamed = (try? await AccountService().changeBookmarksCategoryName(id: bookmark.id, newName: newName)) == true
             pending.remove(bookmark.id)
             if renamed, let index = bookmarks.firstIndex(where: { $0.id == bookmark.id }) {
-                withAnimation(.default) { bookmarks[index].name = newName }
+                withAnimation(DesignTokens.Motion.contentChange) { bookmarks[index].name = newName }
             } else if !renamed {
                 presentFailure("key_category_rename_failed")
             }
@@ -181,7 +183,7 @@ struct BookmarksView: View {
             let deleted = (try? await AccountService().deleteBookmarksCategory(id: bookmark.id))?.isSuccess() == true
             pending.remove(bookmark.id)
             if deleted {
-                withAnimation(.default) { bookmarks.removeAll { $0.id == bookmark.id } }
+                withAnimation(DesignTokens.Motion.contentChange) { bookmarks.removeAll { $0.id == bookmark.id } }
             } else {
                 presentFailure("key_category_delete_failed")
             }
@@ -196,7 +198,7 @@ struct BookmarksView: View {
         isReordering = true
         Task {
             if (try? await AccountService().reorderBookmarksCategories(order)) != true {
-                withAnimation(.default) { bookmarks = Self.restoringOrder(of: previous, in: bookmarks) }
+                withAnimation(DesignTokens.Motion.contentChange) { bookmarks = Self.restoringOrder(of: previous, in: bookmarks) }
                 presentFailure("key_category_reorder_failed")
             }
             isReordering = false

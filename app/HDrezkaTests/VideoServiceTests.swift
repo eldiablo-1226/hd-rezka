@@ -27,7 +27,8 @@ final class VideoServiceTests: XCTestCase {
             _1440p: nil,
             _2160p: nil,
             subtitles: [], // "subtitle": false
-            position: 0))
+            position: 0,
+            premiumQualities: ["1080p Ultra"]))
     }
 
     /// A details page: the player JSON is taken from `{"id":` up to `});`. The page is built from the keys the parser reads,
@@ -48,6 +49,12 @@ final class VideoServiceTests: XCTestCase {
             MovieSubtitles(name: "Русский", link: "https://s.test/ru.vtt", lang: "ru"),
             MovieSubtitles(name: "English", link: "https://s.test/en.vtt", lang: "en"),
         ])
+        XCTAssertEqual(video.defaultSubtitle, "ru")
+    }
+
+    /// The site sends `"subtitle_def":false` with no subtitles.
+    func testNoDefaultSubtitleWhenTheSiteSendsFalse() throws {
+        XCTAssertNil(try fixture("video-film-205.json").getMovieVideo().defaultSubtitle)
     }
 
     /// A subtitle item without "]" has no link, so it is skipped; the original trapped on `parts[1]`, even for a known name.
@@ -62,6 +69,36 @@ final class VideoServiceTests: XCTestCase {
     }
 
     // MARK: Qualities
+
+    func testThePremiumLabelMarksItsQuality() throws {
+        let qualities = try fixture("video-film-205.json").getMovieVideo().getAvailableQualities()
+        XCTAssertEqual(qualities.filter(\.isPremium).map(\.name), ["1080p Ultra"])
+        XCTAssertEqual(qualities.filter { !$0.isPremium }.map(\.name), ["360p", "480p", "720p"])
+    }
+
+    /// The registered-only label carries an image too, so the class, not the image, marks premium.
+    func testOnlyThePremiumClassLocksAQuality() {
+        let answer = #"{"url":"[<span class=\"pjs-registered-quality\">1080p<img src=\"a.svg\"></span>]https://s.test/1080.mp4,[<span class=\"pjs-prem-quality\">4K<img src=\"b.svg\"></span>]https://s.test/2160.mp4"}"#
+        let qualities = answer.getMovieVideo().getAvailableQualities()
+        XCTAssertEqual(qualities.map(\.name), ["1080p", "4K"])
+        XCTAssertEqual(qualities.map(\.isPremium), [false, true])
+    }
+
+    @MainActor
+    func testWithoutPremiumNothingLockedIsPickedOrPreselected() throws {
+        let qualities = try fixture("video-film-205.json").getMovieVideo().getAvailableQualities()
+        let playable = qualities.playable(hasPremium: false)
+        XCTAssertEqual(playable.map(\.name), ["360p", "480p", "720p"])
+        XCTAssertEqual(playable.preferred(name: "4K")?.name, "720p")
+        XCTAssertEqual(playable.preferred(name: "1080p Ultra")?.name, "720p")
+        XCTAssertEqual(DownloadParamsSheet.defaultVideo(in: playable), qualities.first { $0.name == "720p" }?.url)
+    }
+
+    func testWithPremiumEveryQualityStaysPlayable() throws {
+        let qualities = try fixture("video-film-205.json").getMovieVideo().getAvailableQualities()
+        XCTAssertEqual(qualities.playable(hasPremium: true), qualities)
+        XCTAssertEqual(qualities.playable(hasPremium: true).preferred(name: "4K")?.name, "1080p Ultra")
+    }
 
     func testAvailableQualitiesKeepBinaryOrderAndSkipMissing() {
         let video = MovieVideo(name: "", _360p: "a", _480p: nil, _720p: "c", _1080p: "d", _1080pUltra: "e", _1440p: "f", _2160p: "g",

@@ -18,13 +18,16 @@ extension String {
         let streams = json["url"] as? String ?? json["streams"] as? String ?? ""
 
         var links: [String: String] = [:]
+        var premium: Set<String> = []
         do {
             for item in streams.split(separator: ",") {
                 // A label may be HTML, e.g. <span class="pjs-prem-quality">1080p Ultra<img ...></span>.
                 let parts = item.replacingOccurrences(of: "[", with: "").trimmingCharacters(in: .whitespaces).split(separator: "]")
                 guard parts.count > 1 else { continue }  // a label without its link
-                let label = try SwiftSoup.parse(String(parts[0])).text()
-                links[label] = String(parts[1])
+                let label = try SwiftSoup.parse(String(parts[0]))
+                let name = try label.text()
+                links[name] = String(parts[1])
+                if try !label.select(".pjs-prem-quality").isEmpty() { premium.insert(name) }
             }
         } catch {
             print("error in getMovieVideo")
@@ -44,8 +47,10 @@ extension String {
             }
         }
 
+        let siteDefault = (json["subtitle_def"] as? String).flatMap { def in subtitles.contains { $0.lang == def } ? def : nil }
         return MovieVideo(name: "", _360p: links["360p"], _480p: links["480p"], _720p: links["720p"], _1080p: links["1080p"],
-                          _1080pUltra: links["1080p Ultra"], _1440p: links["2K"], _2160p: links["4K"], subtitles: subtitles, position: 0)
+                          _1080pUltra: links["1080p Ultra"], _1440p: links["2K"], _2160p: links["4K"], subtitles: subtitles, position: 0,
+                          premiumQualities: premium, defaultSubtitle: siteDefault)
     }
 
     /// The player JSON inside a details page: from `{"id":` through the `}` of the closing `});`.
@@ -60,6 +65,15 @@ extension String {
         guard let data = data(using: .utf8),
               let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return false }
         return json["success"] as? Bool ?? false
+    }
+
+    /// improvement: the site's reason in a refusal (`{"success":false,"message":"…"}`), tags stripped; nil for any other
+    /// answer or an empty message.
+    func siteRefusalMessage() -> String? {
+        guard let json = (try? JSONSerialization.jsonObject(with: Data(utf8))) as? [String: Any],
+              json["success"] as? Bool == false, let message = json["message"] as? String else { return nil }
+        let text = ((try? SwiftSoup.parse(message).text()) ?? message).trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.isEmpty ? nil : text
     }
 
     /// "https://<mirror>/films/x.html" -> "films/x.html"; strings not starting with "http" stay as they are.
@@ -93,7 +107,7 @@ extension MovieVideo {
     /// (1080p of film 205): 1.6.0 offered it, preselected it for download and auto-played it, and nothing played.
     func getAvailableQualities() -> [Quality] {
         [("360p", _360p), ("480p", _480p), ("720p", _720p), ("1080p", _1080p), ("1080p Ultra", _1080pUltra), ("2K", _1440p), ("4K", _2160p)]
-            .compactMap { name, url in url.flatMap { $0.isEmpty || $0 == "null" ? nil : Quality(name: name, url: $0) } }
+            .compactMap { name, url in url.flatMap { $0.isEmpty || $0 == "null" ? nil : Quality(name: name, url: $0, isPremium: premiumQualities.contains(name)) } }
     }
 }
 
@@ -106,5 +120,12 @@ extension Array where Element == Quality {
         let ranks = PlayerQualityPreference.allCases.map(\.rawValue)
         guard let limit = ranks.firstIndex(of: name) else { return last }
         return last { ranks.firstIndex(of: $0.name).map { $0 <= limit } ?? false } ?? first
+    }
+
+    /// improvement: the qualities this account can play. Without a subscription a quality the site marks premium is left
+    /// out, as a premium voice acting is locked: its link isn't the film for such an account (film 205's points into
+    /// another folder), and 1.6.0 offered it, preselected it for download and auto-played it.
+    func playable(hasPremium: Bool) -> [Quality] {
+        hasPremium ? self : filter { !$0.isPremium }
     }
 }

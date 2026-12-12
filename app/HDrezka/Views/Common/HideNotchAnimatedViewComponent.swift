@@ -16,13 +16,13 @@ struct HideNotchAnimatedViewComponent: View {
                             .clipShape(UnevenRoundedRectangle(cornerRadii: .init(topLeading: 25, bottomLeading: 25), style: .continuous))
                             .frame(width: isAnimated ? 40 : 0, height: isAnimated ? 150 : 140)
                             .offset(x: isAnimated ? -135 : -146, y: 0)
-                            .animation(.spring(response: 0.5, dampingFraction: 1), value: isAnimated)
+                            .animation(DesignTokens.Motion.contentChange, value: isAnimated)
                         Rectangle()
                             .foregroundStyle(Color.black)
                             .clipShape(UnevenRoundedRectangle(cornerRadii: .init(bottomTrailing: 25, topTrailing: 25), style: .continuous))
                             .frame(width: isAnimated ? 40 : 0, height: isAnimated ? 150 : 140)
                             .offset(x: isAnimated ? 135 : 146, y: 0)
-                            .animation(.spring(response: 0.5, dampingFraction: 1), value: isAnimated)
+                            .animation(DesignTokens.Motion.contentChange, value: isAnimated)
                     }
                 }
             Capsule()

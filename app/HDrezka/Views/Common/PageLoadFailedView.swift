@@ -8,8 +8,9 @@ enum PageLoadFailure: Equatable {
     case offline
     /// DNS, connection, TLS, timeout or 5xx: a dead or blocked mirror.
     case unreachable
-    /// 403: the mirror opens film pages only after login. Not gated on the "isLoggedIn" flag: the session cookie
-    /// belongs to one mirror, so after a mirror switch a logged-in user is a guest there.
+    /// 403: the mirror opens film pages only after login; or an account page answered as to a guest (`SignedOutPage`).
+    /// Not gated on the "isLoggedIn" flag: the session cookie belongs to one mirror, so after a mirror switch a logged-in
+    /// user is a guest there.
     case needsLogin
     /// The site answered, but the parser could not read the page. Neither login nor another mirror fixes that, and
     /// after a mirror switch a logged-in user is a guest there (403 on film pages).
@@ -19,6 +20,8 @@ enum PageLoadFailure: Equatable {
     case notFound
     /// An answer that is not the expected page (a block page served with 200).
     case other
+    /// improvement: the site refused and said why (`VideoRefusal`); its words are shown, with Retry and no mirror change.
+    case refused(String)
 
     init(error: Error?, statusCode: Int?) {
         let status = statusCode ?? (error as? AFError)?.responseCode
@@ -31,7 +34,11 @@ enum PageLoadFailure: Equatable {
              .serverCertificateHasUnknownRoot, .badServerResponse:
             self = .unreachable
         default:
-            if status == 403 {
+            if let refusal = error as? VideoRefusal {
+                // A refusal that asks to sign in is «Нужен вход», with «Войти».
+                self = refusal.message.range(of: "авториз", options: .caseInsensitive) != nil
+                    ? .needsLogin : .refused(refusal.message)
+            } else if status == 403 || error is SignedOutPage {
                 self = .needsLogin
             } else if let status, (500..<600).contains(status) {
                 self = .unreachable
@@ -54,17 +61,19 @@ enum PageLoadFailure: Equatable {
         case .unparsable: "key_unparsable_title"
         case .notFound: "key_nothing+here"
         case .other: "key_page+not+loaded"
+        case .refused: "key_site_refused_title"
         }
     }
 
-    fileprivate var message: LocalizedStringKey {
+    fileprivate var message: Text {
         switch self {
-        case .offline: "key_offline_text"
-        case .unreachable: "key_unreachable_text"
-        case .needsLogin: "key_needs_login_text"
-        case .unparsable: "key_unparsable_text"
-        case .notFound: "key_not_found_text"
-        case .other: "key_page+not+loaded_text"
+        case .offline: Text("key_offline_text")
+        case .unreachable: Text("key_unreachable_text")
+        case .needsLogin: Text("key_needs_login_text")
+        case .unparsable: Text("key_unparsable_text")
+        case .notFound: Text("key_not_found_text")
+        case .other: Text("key_page+not+loaded_text")
+        case .refused(let text): Text(verbatim: text)
         }
     }
 
@@ -76,6 +85,7 @@ enum PageLoadFailure: Equatable {
         case .unparsable: "doc.text.magnifyingglass"
         case .notFound: "film"
         case .other: "exclamationmark.triangle"
+        case .refused: "hand.raised"
         }
     }
 }
@@ -122,7 +132,7 @@ struct SlowLoadNotice: View {
         .task {
             try? await Task.sleep(nanoseconds: 8_000_000_000)
             guard !Task.isCancelled else { return }
-            withAnimation(.easeInOut(duration: 0.2)) { isSlow = true }
+            withAnimation(DesignTokens.Motion.contentChange) { isSlow = true }
             announce("key_slow_site \(mirror)")
         }
     }
@@ -157,6 +167,8 @@ struct PageLoadFailedView: View {
                             }
                         }
                 }
+                .acrylicSheetBackground()
+                .macSheet(exit: nil)
             }
             // A swipe-away also lands here; the retry then shows the same message again.
             .sheet(isPresented: $isPresentingLogin, onDismiss: retry) {
@@ -165,7 +177,9 @@ struct PageLoadFailedView: View {
                 }
                 .presentationDetents([.medium])
                 .presentationDragIndicator(.visible)
-                .opaqueSheetBackground()
+                .acrylicSheetBackground()
+                // Two fields and a button: a sheet of their height, not an empty half under them.
+                .macSheet(height: 340)
             }
     }
 
@@ -173,7 +187,7 @@ struct PageLoadFailedView: View {
         ContentUnavailableView {
             Label(failure.title, systemImage: failure.systemImage)
         } description: {
-            Text(failure.message)
+            failure.message
         } actions: {
             actions
         }

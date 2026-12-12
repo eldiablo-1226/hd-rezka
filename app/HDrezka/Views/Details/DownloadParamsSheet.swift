@@ -1,6 +1,4 @@
 import SwiftUI
-import UIKit
-import AlertKit
 
 /// Download sheet: voice acting / season / episode / quality pickers, the download and copy-link buttons,
 /// and this title's downloads (body 0x10002af1c).
@@ -21,8 +19,12 @@ struct DownloadParamsSheet: View {
     @State var video: String = ""
     // improvement: the links could not be fetched (1.6.0 dropped the error and left the pickers empty).
     @State var qualitiesFailed: Bool = false
+    @State var refusalMessage: String? = nil
     /// improvement: the number of the latest quality request; an older answer arriving later is dropped.
     @State var qualitiesRequest: Int = 0
+    /// The user's own changes of the four pickers, for their haptic: the sheet sets them itself as it opens and as the
+    /// links arrive.
+    @State private var choices = 0
     @EnvironmentObject var detailService: MovieDetailsService
     @EnvironmentObject var downloadManager: DownloadManager
     @AppStorage("downloadDestination") var downloadDestination: DownloadDestination = .app
@@ -59,9 +61,16 @@ struct DownloadParamsSheet: View {
                 if movieVideo.isEmpty && !qualitiesFailed {
                     LabeledContent("quality") { ProgressView() }
                 } else {
-                    Picker("quality", selection: $video) {
+                    Picker("quality", selection: Binding(get: { video }, set: { url in
+                        if url != video { choices += 1 }
+                        video = url
+                    })) {
                         ForEach(movieVideo.reversed(), id: \.name) { quality in
-                            Text(quality.name).tag(quality.url)
+                            if quality.isPremium && hasPremium.isEmpty {
+                                Label(quality.name, systemImage: "lock.fill").tag(quality.url)
+                            } else {
+                                Text(quality.name).tag(quality.url)
+                            }
                         }
                     }
                 }
@@ -77,10 +86,17 @@ struct DownloadParamsSheet: View {
                     Text("key_seasons_failed")
                 } else if qualitiesFailed {
                     VStack(alignment: .leading, spacing: DesignTokens.space8) {
-                        Text("key_qualities_not_loaded")
+                        if let refusalMessage {
+                            Text(verbatim: refusalMessage)
+                        } else {
+                            Text("key_qualities_not_loaded")
+                        }
                         Button("key_retry", action: loadQualities)
                             .font(.footnote.bold())
+                            .textLinkStyle()
                     }
+                } else if isLockedSelection {
+                    Text("key_premium_only")
                 }
             }
             Section {
@@ -88,14 +104,31 @@ struct DownloadParamsSheet: View {
                 PrimaryActionButton(title: "Download", detail: downloadDetail, systemImage: "arrow.down.circle") {
                     startDownload()
                 }
-                .disabled(Self.downloadURL(video) == nil || selection.choice == nil)
+                .disabled(Self.downloadURL(video) == nil || selection.choice == nil || isLockedSelection)
                 .listRowInsets(EdgeInsets())
                 .listRowBackground(Color.clear)
             }
             Section {
+                // 1.6.1: the whole season, one episode after another, in the voice acting and quality picked above.
+                if let plan = seasonPlan {
+                    Button {
+                        downloadManager.downloadSeason(plan, title: name, poster: poster, destination: downloadDestination, pageId: id)
+                        presentSuccess("Download started")
+                    } label: {
+                        Label {
+                            Text("key_download_season")
+                        } icon: {
+                            Image(systemName: "square.and.arrow.down.on.square")
+                                .foregroundStyle(Color.secondary)
+                        }
+                    }
+                    .tint(.secondary)
+                    .disabled(Self.downloadURL(video) == nil || isLockedSelection
+                              || !downloadManager.canDownloadSeason(plan, pageId: id))
+                }
                 Button {
-                    UIPasteboard.general.string = video
-                    AlertKitAPI.present(title: String(localized: "key_copied"), icon: .done, style: .iOS17AppleMusic, haptic: .success)
+                    Platform.copy(video)
+                    presentSuccess("key_copied")
                 } label: {
                     Label {
                         Text("key_copy")
@@ -106,9 +139,9 @@ struct DownloadParamsSheet: View {
                 }
                 // Secondary: grey, not a faded accent (that measured under 3:1 on the row background).
                 .tint(.secondary)
-                .disabled(video.isEmpty)
+                .disabled(video.isEmpty || isLockedSelection)
             }
-            let downloads = downloadManager.downloads.filter { $0.title == name }
+            let downloads = downloadManager.downloads.filter { Self.isDownload($0, of: id, named: name) }
             if !downloads.isEmpty {
                 Section {
                     ForEach(downloads) { download in
@@ -129,10 +162,21 @@ struct DownloadParamsSheet: View {
                                 }
                             }
                         }
-                    }
-                    .onDelete { indexSet in
-                        for index in indexSet {
-                            downloadManager.delete(downloads[index])
+                        // improvement: no full swipe, so a file that took time and traffic goes only with a tap on
+                        // «Удалить» (DownloadsView; 1.6.0's onDelete deleted it on a full swipe).
+                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                            Button(role: .destructive) {
+                                downloadManager.delete(download)
+                            } label: {
+                                Label("key_delete", systemImage: "trash")
+                            }
+                        }
+                        .contextMenu {
+                            Button(role: .destructive) {
+                                downloadManager.delete(download)
+                            } label: {
+                                Label("key_delete", systemImage: "trash")
+                            }
                         }
                     }
                 }
@@ -147,20 +191,22 @@ struct DownloadParamsSheet: View {
             if Self.initialActing(in: voiceActing) == nil {
                 // improvement: a page whose translators list is empty trapped here; now it says the links are missing.
                 qualitiesFailed = true
-            } else {
-                loadQualities()
             }
+            // improvement: configure's first choice loads the links through onChange below; calling loadQualities here too
+            // sent the same get_cdn_series request twice on every opening.
         }
         // The whole choice: two voice actings of a film can share a translatorId (and so `id`) and still differ in
         // their links (director's cut, camrip).
         .onChange(of: selection.choice) {
             loadQualities()
         }
+        .haptic(DesignTokens.Haptics.choice, trigger: choices)
     }
 
     private var actingBinding: Binding<String> {
         Binding(get: { selection.acting?.rowID ?? "" }, set: { rowID in
             if let acting = selection.actings.first(where: { $0.rowID == rowID }) {
+                if acting != selection.acting { choices += 1 }
                 Task { await selection.select(acting) }
             }
         })
@@ -168,14 +214,23 @@ struct DownloadParamsSheet: View {
 
     private var seasonBinding: Binding<String> {
         Binding(get: { selection.season?.id ?? "" }, set: { id in
-            if let season = selection.seasons?.first(where: { $0.id == id }) { selection.select(season: season) }
+            guard let season = selection.seasons?.first(where: { $0.id == id }) else { return }
+            if season != selection.season { choices += 1 }
+            selection.select(season: season)
         })
     }
 
     private var episodeBinding: Binding<String> {
         Binding(get: { selection.episode?.id ?? "" }, set: { id in
-            if let episode = selection.season?.episodes.first(where: { $0.id == id }) { selection.select(episode: episode) }
+            guard let episode = selection.season?.episodes.first(where: { $0.id == id }) else { return }
+            if episode != selection.episode { choices += 1 }
+            selection.select(episode: episode)
         })
+    }
+
+    /// improvement: the picked link is a premium-only quality and this account has no subscription.
+    private var isLockedSelection: Bool {
+        movieVideo.first { $0.url == video }.map { $0.isPremium && hasPremium.isEmpty } ?? false
     }
 
     /// «Сезон 2, Серия 8 · HDrezka Studio · 1080p Ultra».
@@ -183,6 +238,14 @@ struct DownloadParamsSheet: View {
         guard let choice = selection.choice else { return nil }
         let quality = Self.qualityName(of: video, in: movieVideo)
         return [choice.detailLine(resume: nil), quality].filter { !$0.isEmpty }.joined(separator: PlaybackChoice.separator)
+    }
+
+    /// The chosen season's episodes; nil for a film.
+    private var seasonPlan: SeasonDownloadPlan? {
+        guard let choice = selection.choice, let season = choice.season else { return nil }
+        return SeasonDownloadPlan(voiceActing: choice.acting,
+                                  season: MovieSeason(id: season.id, name: season.name, episodes: [], isSelected: season.isSelected, url: season.url),
+                                  remaining: season.episodes, qualityName: Self.qualityName(of: video, in: movieVideo))
     }
 
     // closure #1 in closure #2 (0x10002c9ec); DownloadManager.download is inlined there.
@@ -194,9 +257,11 @@ struct DownloadParamsSheet: View {
                                              season: choice.season ?? MovieSeason(id: "", name: "", episodes: [], isSelected: false, url: nil),
                                              episode: choice.episode ?? MovieEpisode(id: "", name: "", isSelected: false, url: nil),
                                              acting: choice.acting)
+        let identity = Self.downloadIdentity(id: id, choice: choice)
         downloadManager.download(title: name, subtitle: subtitle, poster: poster, quality: quality,
-                                 url: url, destination: downloadDestination)
-        AlertKitAPI.present(title: String(localized: "Download started"), icon: .done, style: .iOS17AppleMusic, haptic: .success)
+                                 url: url, destination: downloadDestination, pageId: identity.pageId,
+                                 progressKey: identity.progressKey, request: identity.request)
+        presentSuccess("Download started")
     }
 
     /// Body of the Tasks in closures #4 and #5 (the binary merged their resume partials, 0x10002fe0c), and of the
@@ -204,6 +269,7 @@ struct DownloadParamsSheet: View {
     /// error with Retry instead of trapping on `movieVideo.last!`; nothing is asked while seasons load.
     private func loadQualities() {
         qualitiesFailed = false
+        refusalMessage = nil
         qualitiesRequest += 1
         let request = qualitiesRequest
         // improvement: no link until the new choice's arrive; Download stayed on and saved the last episode's file under
@@ -213,17 +279,20 @@ struct DownloadParamsSheet: View {
         guard let choice = selection.choice else { return }
         Task { @MainActor in
             let qualities: [Quality]
+            var failure: Error?
             do {
                 let movie = try await detailService.getMovieVideo(voiceActing: choice.acting, season: choice.season,
                                                                   episode: choice.episode, id: id)
                 qualities = movie.getAvailableQualities()
             } catch {
                 qualities = []
+                failure = error
             }
             // A stale answer would show another episode's links, or wipe good ones with an old failure.
             guard request == qualitiesRequest else { return }
+            refusalMessage = (failure as? VideoRefusal)?.message
             movieVideo = qualities
-            video = Self.defaultVideo(in: qualities)
+            video = Self.defaultVideo(in: qualities.playable(hasPremium: !hasPremium.isEmpty))
             qualitiesFailed = qualities.isEmpty
         }
     }
@@ -243,6 +312,20 @@ extension DownloadParamsSheet {
     /// The preselected link: the last (best) quality, "" when there is none.
     static func defaultVideo(in qualities: [Quality]) -> String {
         qualities.last?.url ?? ""
+    }
+
+    /// What a download of `choice` keeps: the page, the online player's progress key and the request that gave its link.
+    static func downloadIdentity(id: String, choice: PlaybackChoice) -> (pageId: String, progressKey: String, request: VideoRequest) {
+        (id,
+         QualitySelectionSheet.progressKey(id: id, acting: choice.acting, season: choice.season, episode: choice.episode),
+         VideoRequest(params: MovieDetailsService.videoParams(voiceActing: choice.acting, season: choice.season,
+                                                              episode: choice.episode, id: id),
+                      pageURL: MovieDetailsService.pageURL(voiceActing: choice.acting, episode: choice.episode)))
+    }
+
+    /// improvement: a title's downloads by its post number, on any mirror; entries saved before the id was kept, by title.
+    static func isDownload(_ download: Download, of id: String, named name: String) -> Bool {
+        download.pageId.map { $0.titleKey == id.titleKey } ?? (download.title == name)
     }
 
     /// The link to download, nil while none is selected.

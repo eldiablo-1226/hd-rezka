@@ -6,8 +6,8 @@ class CustomAVPlayer: AVPlayer {
     private var loaderQueue = DispatchQueue(label: "resourceLoader")
     private var delegate: CustomAVAssetResourceLoaderDelegate
 
-    init?(m3u8: URL, subtitles: [MovieSubtitles]) {
-        delegate = CustomAVAssetResourceLoaderDelegate(m3u8: m3u8, subtitles: subtitles)
+    init?(m3u8: URL, subtitles: [MovieSubtitles], selected: String? = nil) {
+        delegate = CustomAVAssetResourceLoaderDelegate(m3u8: m3u8, subtitles: subtitles, selected: selected)
         super.init()
         guard let url = replaceURLWithScheme("mainm3u8", url: m3u8) else { return nil }
         let asset = AVURLAsset(url: url, options: nil)

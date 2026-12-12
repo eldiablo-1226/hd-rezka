@@ -19,3 +19,6 @@ xcuserdata/
 
 # Python bytecode from re/tools (embeds local paths)
 __pycache__/
+
+# Agent run logs embed local paths.
+openspec/changes/archive/**/run.json

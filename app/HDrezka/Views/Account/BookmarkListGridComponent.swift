@@ -9,19 +9,20 @@ struct BookmarkListGridComponent: View {
     /// improvement: off at the end of the category and while a page loads, so the last card doesn't ask again and again.
     var canLoadMore = true
 
-    private var isPhone: Bool { UIDevice.current.userInterfaceIdiom == .phone }
+    private var isPhone: Bool { Platform.usesCompactLayout }
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: isPhone ? TitleCardComponent.columnMinimum(typeSize) : 160), spacing: isPhone ? 10 : 16)]) {
-            ForEach(network.bookmarks) { movie in
-                NavigationLink {
+            ForEach(Array(network.bookmarks.enumerated()), id: \.element.id) { index, movie in
+                CardLink(id: movie.id) {
                     DetailsView(id: movie.id, preview: movie)
                 } label: {
                     card(movie)
                 }
-                .buttonStyle(.plain)
+                .filmLinkMenu(movie.id)
                 .onAppear { loadMoreIfLast(movie) }
+                .cascade(index)
             }
             if showsPlaceholders {
                 ForEach(0..<12, id: \.self) { _ in
@@ -31,6 +32,8 @@ struct BookmarkListGridComponent: View {
                 }
             }
         }
+        // The skeletons fade as the first page's cards rise into their places.
+        .animation(DesignTokens.Motion.smooth, value: network.bookmarks.isEmpty)
         .padding()
     }
 

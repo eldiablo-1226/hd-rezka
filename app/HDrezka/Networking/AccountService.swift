@@ -72,15 +72,18 @@ class AccountService {
     }
 
     /// On success also reads the premium badge from the start page header; the original waited for the next
-    /// listing page, so a subscription showed up late. A failed badge request does not fail the login.
-    func login(username: String, password: String, network: AccountNetwork = AccountNetwork()) async throws -> Bool {
+    /// listing page, so a subscription showed up late. A failed badge request does not fail the login. A refusal carries
+    /// the site's own reason when its answer has one.
+    func login(username: String, password: String, network: AccountNetwork = AccountNetwork()) async throws -> LoginResult {
         let response = try await network.getLoginResponse(
             ["login_name": username, "login_password": password, "login_not_save": "0"])
-        guard try Self.loginSucceeded(response) else { return false }
+        guard try Self.loginSucceeded(response) else { return .refused(response.siteRefusalMessage()) }
+        // Signed in again: the session is back even if the start page below doesn't come.
+        await MainActor.run { UserDefaults.standard.set(false, forKey: "sessionExpired") }
         if let startPage = try? await network.getSeriesUpdates() {  // GET of the bare start page
             await MainActor.run { _ = try? SwiftSoup.parse(startPage).checkPremium() }
         }
-        return true
+        return .signedIn
     }
 
     /// Ends the session and forgets the premium badge, which the original kept until the next listing page.
@@ -90,6 +93,7 @@ class AccountService {
     func logout(network: AccountNetwork = AccountNetwork()) async throws {
         await MainActor.run {
             UserDefaults.standard.set("", forKey: "hasPremium")
+            UserDefaults.standard.set(false, forKey: "sessionExpired")
             ContinueWatchingCache.clear()  // improvement: the row's list belongs to the account
         }
         _ = try await network.logout()
@@ -145,10 +149,12 @@ class AccountService {
         return (json["success"] as? Bool) == false
     }
 
-    /// The `success` flag of the login JSON (0x10003a3b4). Traps on any other answer shape, as the original.
+    /// The `success` flag of the login JSON (0x10003a3b4). improvement: an answer without a Bool `success` (a JSON array,
+    /// another object, a page served with 200) throws, and the form says the site couldn't be reached; 1.6.0 trapped.
     static func loginSucceeded(_ response: String) throws -> Bool {
-        let json = try JSONSerialization.jsonObject(with: Data(response.utf8)) as! [String: Any]
-        return json["success"]! as! Bool
+        guard let json = try JSONSerialization.jsonObject(with: Data(response.utf8)) as? [String: Any],
+              let success = json["success"] as? Bool else { throw URLError(.cannotParseResponse) }
+        return success
     }
 
     /// The new category, or nil when the answer has no numeric "id": `as? Int`, so a string id gives nil too
@@ -163,3 +169,9 @@ class AccountService {
 
 /// The site answered `success: false` to an account action.
 struct SiteRefusal: Error {}
+
+/// What a sign-in got: a session, or a refusal with the site's reason when it gave one.
+enum LoginResult: Equatable {
+    case signedIn
+    case refused(String?)
+}

@@ -1,0 +1,7 @@
+# Weekly updates of the GitHub Actions this repository uses (they are pinned by major version).
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"

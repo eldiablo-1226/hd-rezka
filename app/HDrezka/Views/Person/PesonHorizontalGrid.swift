@@ -24,16 +24,17 @@ struct PesonHorizontalGrid: View {
             .padding(.horizontal)
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack {
-                    ForEach(movies.prefix(15)) { movie in
-                        NavigationLink {
+                    ForEach(Array(movies.prefix(15).enumerated()), id: \.element.id) { index, movie in
+                        CardLink(id: movie.id) {
                             DetailsView(id: movie.id, preview: movie)
                                 .onAppear { isNavigated = true }
                                 .onDisappear { isNavigated = false }
                         } label: {
                             TitleCardComponent(model: movie, fillsColumn: false)
-                                .padding(.leading)
                         }
-                        .buttonStyle(.plain)
+                        .filmLinkMenu(movie.id)
+                        .padding(.leading)
+                        .cascade(index)
                     }
                 }
             }

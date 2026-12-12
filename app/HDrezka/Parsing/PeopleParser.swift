@@ -97,14 +97,15 @@ private extension Document {
 }
 
 private extension Elements {
-    /// Career block cards; the id is the cover link (an absolute page URL).
+    /// Career block cards; the id is the cover link (an absolute page URL). improvement: a card without its link, name,
+    /// details or poster is skipped; 1.6.0 trapped on it.
     func parseMovies() throws -> [MovieSimple] {
-        try map { element in
-            let id = try element.select("div.b-content__inline_item-cover").first!.getElementsByTag("a").first!.attr("href")
-            let name = try element.select("div.b-content__inline_item-link").first!.getElementsByTag("a").first!.text()
-            let details = try element.select("div.b-content__inline_item-link").first!.select("div.misc").first!.text()
-            let poster = try element.select("div.b-content__inline_item-cover").first!.getElementsByTag("a").first!
-                .getElementsByTag("img").first!.attr("src")
+        compactMap { element in
+            let cover = try? element.select("div.b-content__inline_item-cover").first()?.getElementsByTag("a").first()
+            let link = try? element.select("div.b-content__inline_item-link").first()
+            guard let id = try? cover?.attr("href"), let name = try? link?.getElementsByTag("a").first()?.text(),
+                  let details = try? link?.select("div.misc").first()?.text(),
+                  let poster = try? cover?.getElementsByTag("img").first()?.attr("src") else { return nil }
             return MovieSimple(id: id, name: name, details: details, poster: poster)
         }
     }

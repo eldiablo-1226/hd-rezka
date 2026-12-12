@@ -25,6 +25,7 @@ struct WatchLaterView: View {
                     DetailsView(id: movie.id, opensOnWatch: true)
                 } label: {
                     WatchLaterCardComponent(movie: movie, isRemoving: pending.contains(movie.dataId))
+                        .highlightHoverEffect()
                 }
                 .disabled(pending.contains(movie.dataId))
                 // Not a full swipe, and not `role: .destructive`, which starts removing the row before the site answers.
@@ -45,27 +46,31 @@ struct WatchLaterView: View {
                 }
             }
         }
+        .micaBackground(grouped: true)
         .overlay {
             if watchingLaterMovies.isEmpty {
                 switch phase {
                 case .loading:
                     LoadingOrb()
                 case .failed(let failure):
-                    PageLoadFailedView(failure: failure, retry: load)
+                    PageLoadFailedView(failure: failure) { load() }
                 case .loaded:
                     ContentUnavailableView("key_nothing+here", systemImage: "clock")
                 }
             }
         }
         .navigationTitle("key_watch_later")
-        .navigationBarTitleDisplayMode(.large)
-        .onAppear(perform: load)
+        .largeNavigationTitle()
+        .onAppear { load() }
+        // Waits for the list, so ⌘R held down asks once at a time.
+        .refreshCommand { @MainActor in await load().value }
     }
 
-    private func load() {
+    @discardableResult
+    private func load() -> Task<Void, Never> {
         accountParser.watchingLaterMovies.removeAll()
         phase = .loading
-        Task {
+        return Task {
             do {
                 watchingLaterMovies = try await accountParser.parseWatchingLaterMovies()
                 phase = .loaded
@@ -84,7 +89,7 @@ struct WatchLaterView: View {
             let removed = (try? await AccountService().removeWatchingItem(item: movie)) == true
             pending.remove(movie.dataId)
             if removed {
-                withAnimation(.default) { watchingLaterMovies.removeAll { $0.dataId == movie.dataId } }
+                withAnimation(DesignTokens.Motion.contentChange) { watchingLaterMovies.removeAll { $0.dataId == movie.dataId } }
                 // Not after a sign-out meanwhile: the list belongs to the account that is gone.
                 if isLoggedIn { ContinueWatchingCache.save(watchingLaterMovies) }
             } else {

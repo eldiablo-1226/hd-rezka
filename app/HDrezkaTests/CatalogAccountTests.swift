@@ -1,11 +1,17 @@
 import XCTest
 import Combine
+import SwiftSoup
 @testable import HDrezka
 
 /// Listings, search, collections, people, account and the version header (area a2).
 /// Public pages are live captures from ijobs.app (2026-11-10); `catalog-account-*` fixtures are
 /// synthetic because those pages need a session.
 final class CatalogAccountTests: XCTestCase {
+    override func setUp() {
+        super.setUp()
+        keepHostAccountDefaults()
+    }
+
     private func fixture(_ name: String) throws -> String {
         try String(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .appendingPathComponent("Fixtures/\(name)"), encoding: .utf8)
@@ -99,7 +105,9 @@ final class CatalogAccountTests: XCTestCase {
         XCTAssertEqual(search.first?.details, "1999, США, Фантастика")
         XCTAssertEqual(network.search, search)
 
-        let bookmarks = try network.parseBookmarks(html: fixture("catalog-listing.html"))
+        // A category page is a signed-in page: the guest fixture without its login form.
+        let category = try fixture("catalog-listing.html").replacingOccurrences(of: #"name="login_name""#, with: #"name="nickname""#)
+        let bookmarks = try network.parseBookmarks(html: category)
         XCTAssertEqual(bookmarks.count, 36)
         XCTAssertEqual(network.bookmarks, bookmarks)
         XCTAssertTrue(network.movies.isEmpty)
@@ -182,6 +190,39 @@ final class CatalogAccountTests: XCTestCase {
         XCTAssertEqual(SearchResultsView.receive(notFound, into: network), .loaded)
         XCTAssertTrue(network.search.isEmpty, "the earlier results go")
         XCTAssertEqual(SearchResultsView.receive("<html><body>Доступ ограничен</body></html>", into: network), .failed(.other))
+    }
+
+    func testFullSearchAsksForALaterPage() throws {
+        let request = try SearchView.Request.full(mirror: "ijobs.app", query: "matrix", version: "2.2.5", page: 2).asURLRequest()
+        let items = try XCTUnwrap(URLComponents(url: XCTUnwrap(request.url), resolvingAgainstBaseURL: false)?.queryItems)
+        XCTAssertEqual(Set(items.map { "\($0.name)=\($0.value ?? "")" }),
+                       ["do=search", "subaction=search", "q=matrix", "page=2"])
+    }
+
+    @MainActor
+    func testALaterSearchPageAppendsWithoutDuplicates() throws {
+        let network = Network()
+        XCTAssertEqual(SearchResultsView.receive(try fixture("catalog-search.html"), into: network), .loaded)
+        XCTAssertEqual(network.search.count, 9)
+        let more = SearchResultsView.receiveMore(try fixture("catalog-search.html"), into: network)
+        XCTAssertEqual(more.items, 9)
+        XCTAssertFalse(more.isEnd)
+        XCTAssertEqual(network.search.count, 9)
+    }
+
+    @MainActor
+    func testASearchPagePastTheEndEndsTheResults() throws {
+        let network = Network()
+        let notFound = """
+            <html><body><ul id="topnav-menu"><li>Фильмы</li></ul>
+            <div class="b-info__message">Нам не удалось ничего найти.</div></body></html>
+            """
+        let end = SearchResultsView.receiveMore(notFound, into: network)
+        XCTAssertEqual(end.items, 0)
+        XCTAssertTrue(end.isEnd)
+        let failure = SearchResultsView.receiveMore("<html><body>Доступ ограничен</body></html>", into: network)
+        XCTAssertEqual(failure.items, 0)
+        XCTAssertFalse(failure.isEnd, "a block page is a failure, so Retry shows")
     }
 
     // MARK: - Collections
@@ -404,13 +445,18 @@ final class CatalogAccountTests: XCTestCase {
                        ["action": ["sort_cats"], "cats[]": ["3", "1"]])
     }
 
-    // MARK: - Answers read by AccountService and PeopleRepository (missing keys and non-objects trap, untestable)
+    // MARK: - Answers read by AccountService and PeopleRepository
 
     func testLoginReadsTheSuccessFlag() throws {
         XCTAssertTrue(try AccountService.loginSucceeded(#"{"success":true}"#))
         XCTAssertFalse(try AccountService.loginSucceeded(#"{"success":false,"message":"Неверный пароль"}"#),
                        "mixed value types: the answer is read as [String: Any]")
         XCTAssertThrowsError(try AccountService.loginSucceeded("<html></html>"))
+        for answer in ["[]", #"{"message":"x"}"#, #"{"success":"yes"}"#] {
+            XCTAssertThrowsError(try AccountService.loginSucceeded(answer), answer) {
+                XCTAssertEqual(($0 as? URLError)?.code, .cannotParseResponse)
+            }
+        }
     }
 
     func testCreatedCategoryNeedsANumericId() throws {
@@ -441,7 +487,7 @@ final class CatalogAccountTests: XCTestCase {
                 : #"<div class="b-tophead-premuser"><a href="/payments/">Premium <b>осталось 12 дней</b></a></div>"#
         }
         let loggedIn = try await AccountService().login(username: "neo", password: "pw", network: network)
-        XCTAssertTrue(loggedIn)
+        XCTAssertEqual(loggedIn, .signedIn)
         XCTAssertEqual(UserDefaults.standard.string(forKey: "hasPremium"), "осталось 12 дней")
         try check(network.sent.last, "GET", "https://\(network.settingStore)", version: network.remoteVersion)
     }
@@ -451,9 +497,18 @@ final class CatalogAccountTests: XCTestCase {
         let network = SpyAccountNetwork()
         network.answer = { _ in #"{"success":false}"# }
         let loggedIn = try await AccountService().login(username: "neo", password: "wrong", network: network)
-        XCTAssertFalse(loggedIn)
+        XCTAssertEqual(loggedIn, .refused(nil))
         XCTAssertEqual(network.sent.count, 1)
         XCTAssertEqual(UserDefaults.standard.string(forKey: "hasPremium"), "")
+    }
+
+    func testARefusedLoginCarriesTheSitesReason() async throws {
+        keepPremiumDefault("")
+        let network = SpyAccountNetwork()
+        network.answer = { _ in #"{"success":false,"message":"Неверный логин или пароль"}"# }
+        let loggedIn = try await AccountService().login(username: "neo", password: "wrong", network: network)
+        XCTAssertEqual(loggedIn, .refused("Неверный логин или пароль"))
+        XCTAssertEqual(network.sent.count, 1)
     }
 
     func testLogoutForgetsPremium() async throws {
@@ -462,6 +517,75 @@ final class CatalogAccountTests: XCTestCase {
         try await AccountService().logout(network: network)
         XCTAssertEqual(UserDefaults.standard.string(forKey: "hasPremium"), "")
         try check(network.sent.last, "GET", "https://\(network.settingStore)/logout", version: network.remoteVersion)
+    }
+
+    /// The sign-out tests run inside the host app: they empty a store of their own, never the app's real session.
+    func testSpySignOutLeavesTheSharedCookieStoreAlone() async throws {
+        let shared = HTTPCookieStorage.shared
+        let sentinel = try XCTUnwrap(HTTPCookie(properties: [.domain: "sentinel.test", .path: "/", .name: "sentinel",
+                                                             .value: "1", .expires: Date().addingTimeInterval(3600)]))
+        shared.setCookie(sentinel)
+        defer { shared.deleteCookie(sentinel) }
+        try? await AccountService().logout(network: SpyAccountNetwork())
+        _ = try? await SpyAccountNetwork().logout()
+        XCTAssertEqual(shared.cookies(for: URL(string: "https://sentinel.test/")!)?.count, 1)
+    }
+
+    // MARK: - A session the site no longer knows
+
+    /// The site answers an expired session (or another mirror's) with a guest page: the account's lists say «Нужен вход»
+    /// with «Войти», not «Категорий пока нет» or an empty list.
+    @MainActor
+    func testAGuestAnswerToAnAccountListIsSignedOutNotEmpty() throws {
+        let guest = try fixture("catalog-listing.html")  // a guest page: the header's login form is on it
+        let parser = AccountParser()
+        XCTAssertThrowsError(try parser.parseBookmarks(html: guest)) { XCTAssertTrue($0 is SignedOutPage, "\($0)") }
+        XCTAssertThrowsError(try parser.parseWatchingLaterMovies(html: guest)) { XCTAssertTrue($0 is SignedOutPage, "\($0)") }
+        XCTAssertThrowsError(try parser.parseSeriesUpdates(html: guest)) { XCTAssertTrue($0 is SignedOutPage, "\($0)") }
+        XCTAssertEqual(PageLoadFailure(error: SignedOutPage(), statusCode: nil), .needsLogin)
+    }
+
+    /// A bookmark category answered as to a guest is «Нужен вход», whatever cards the page carries: a guest's page is the
+    /// site's, not the account's category.
+    @MainActor
+    func testAGuestAnswerToABookmarkCategoryIsSignedOut() throws {
+        let network = Network()
+        XCTAssertThrowsError(try network.parseBookmarks(html: fixture("catalog-listing.html"))) {
+            XCTAssertTrue($0 is SignedOutPage, "\($0)")
+        }
+        XCTAssertTrue(network.bookmarks.isEmpty, "a guest page's cards are not the category's")
+    }
+
+    /// A signed-in account with nothing in a list keeps its empty state: no login form, no «Нужен вход».
+    @MainActor
+    func testAnEmptyListOfASignedInAccountStaysEmpty() throws {
+        let page = #"<html><body><div id="topnav-menu"></div><div class="b-favorites_content"></div></body></html>"#
+        let parser = AccountParser()
+        XCTAssertEqual(try parser.parseBookmarks(html: page), [])
+        XCTAssertEqual(try parser.parseWatchingLaterMovies(html: page), [])
+        XCTAssertTrue(try parser.parseSeriesUpdates(html: page).isEmpty)
+    }
+
+    /// A site page with the guest login form while the app counts itself signed in: the session is gone, and Profile
+    /// says so. A page without the form clears it, and a guest is never "expired".
+    func testAGuestSitePageMarksTheSessionExpired() throws {
+        let defaults = UserDefaults.standard
+        let kept = ["isLoggedIn", "sessionExpired", "hasPremium"].map { ($0, defaults.object(forKey: $0)) }
+        defer {
+            for (key, value) in kept {
+                if let value { defaults.set(value, forKey: key) } else { defaults.removeObject(forKey: key) }
+            }
+        }
+        let guest = try fixture("catalog-listing.html")
+        let signedIn = guest.replacingOccurrences(of: #"name="login_name""#, with: #"name="nickname""#)
+        defaults.set(true, forKey: "isLoggedIn")
+        _ = try SwiftSoup.parse(guest).checkPremium()
+        XCTAssertTrue(defaults.bool(forKey: "sessionExpired"))
+        _ = try SwiftSoup.parse(signedIn).checkPremium()
+        XCTAssertFalse(defaults.bool(forKey: "sessionExpired"))
+        defaults.set(false, forKey: "isLoggedIn")
+        _ = try SwiftSoup.parse(guest).checkPremium()
+        XCTAssertFalse(defaults.bool(forKey: "sessionExpired"), "a guest is not an expired session")
     }
 
     // MARK: - Helpers
@@ -495,6 +619,8 @@ final class CatalogAccountTests: XCTestCase {
 // The spies pin mirror and version: the host app can write the real AppStorage keys mid-test
 // (HomeView stores HeaderUpdater.updateHeader() whenever the scene turns active, 0x1000ecb5c).
 private final class SpyAccountNetwork: AccountNetwork {
+    let cookies = MemoryCookieStorage()
+    override var cookieStorage: HTTPCookieStorage { cookies }
     var sent: [URLRequest] = []
     var answer: (URLRequest) -> String = { _ in "" }
     override var settingStore: String { get { "mirror.test" } set {} }

@@ -1,6 +1,5 @@
 import SwiftUI
 import Alamofire
-import AlertKit
 
 /// iPhone «Каталог» tab: the site's header menu, then its collections, two per row; the card of the last loaded
 /// collection loads the next page.
@@ -31,14 +30,16 @@ struct CollectionsListViewComponent: View {
                         }
                     } else {
                         LazyVGrid(columns: columns) {
-                            ForEach(collectionsParser.collections) { collection in
-                                NavigationLink(destination: CollectionsMovieListViewComponent(id: collection.id, name: collection.name)) {
+                            ForEach(Array(collectionsParser.collections.enumerated()), id: \.element.id) { index, collection in
+                                CardLink(id: collection.id) {
+                                    CollectionsMovieListViewComponent(id: collection.id, name: collection.name)
+                                } label: {
                                     CollectionsCardViewComponent(collection: collection)
                                         .onAppear {
                                             if collection == collectionsParser.collections.last { loadNext() }
                                         }
                                 }
-                                .buttonStyle(.plain)
+                                .cascade(index)
                             }
                             // improvement: shimmer cards until the first page arrives (1.6.0 showed an empty screen).
                             if collectionsParser.collections.isEmpty {
@@ -49,6 +50,8 @@ struct CollectionsListViewComponent: View {
                                 }
                             }
                         }
+                        // The skeletons fade as the first page's cards rise into their places.
+                        .animation(DesignTokens.Motion.smooth, value: collectionsParser.collections.isEmpty)
                         // improvement: a later page that failed says so; Retry asks for it again.
                         if cursor.failed && !collectionsParser.collections.isEmpty {
                             Button("key_retry") { loadNext(retrying: true) }
@@ -60,7 +63,10 @@ struct CollectionsListViewComponent: View {
                 }
                 .navigationTitle("key_catalog")
             }
-            .padding(.horizontal, 16)
+            // Margins inside the scroll view: padded outside it, its scroll edge under the bar stopped 16 pt short of the
+            // screen's sides, a seam over the Mica.
+            .contentMargins(.horizontal, DesignTokens.space16, for: .scrollContent)
+            .micaBackground()
             // improvement: pull to refresh reloads the first page (also from the error state).
             .refreshable { await refresh() }
             .navigationDestination(isPresented: $isPresented) {
@@ -87,7 +93,7 @@ struct CollectionsListViewComponent: View {
         } else if collectionsParser.collections.isEmpty {
             loadNext(retrying: true)
         } else {
-            AlertKitAPI.present(title: String(localized: "key_refresh_failed"), icon: .error, style: .iOS17AppleMusic, haptic: .error)
+            presentFailure("key_refresh_failed")
         }
     }
 

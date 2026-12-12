@@ -1,5 +1,4 @@
 import SwiftUI
-import AlertKit
 
 /// iPhone start page (0x1000ebff8). onLoad sets page 1, which triggers the first fetch through onChange(of: page).
 struct HomeView: View {
@@ -30,6 +29,7 @@ struct HomeView: View {
                 }
                 .navigationTitle("Home")
             }
+            .micaBackground()
             // improvement: pull to refresh; the spinner stays until page 1 arrives and replaces the list.
             .refreshable {
                 refreshCount += 1
@@ -105,6 +105,7 @@ struct HomeView: View {
             .frame(maxWidth: .infinity, minHeight: 44, alignment: .bottomLeading)
             .contentShape(Rectangle())
         }
+        .labelMenuStyle()
         .accessibilityHint(Text("key_listing_hint"))
     }
 
@@ -122,7 +123,7 @@ private struct RefreshFailureNotice: ViewModifier {
         content.onChange(of: network.moviesRefreshFailed) { _, failed in
             guard failed else { return }
             network.moviesRefreshFailed = false
-            AlertKitAPI.present(title: String(localized: "key_refresh_failed"), icon: .error, style: .iOS17AppleMusic, haptic: .error)
+            presentFailure("key_refresh_failed")
         }
     }
 }

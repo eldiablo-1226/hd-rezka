@@ -37,12 +37,16 @@ class AccountNetwork {
         try await send(request("/continue/"))
     }
 
+    /// The store the session's cookies live in. improvement: overridable, so tests sign out of a store of their own; they
+    /// emptied the host app's real one and signed it out.
+    var cookieStorage: HTTPCookieStorage { .shared }
+
     /// improvement: the session's cookies leave the store first; the request carries them as a header and handles no
     /// cookies itself. The site still ends the session, its answer (however late) can't touch a sign-in made meanwhile, and
     /// an app killed meanwhile keeps no session. 1.6.0 left the cookies to the site's answer.
     func logout() async throws -> String {
         var request = try request("/logout")
-        let storage = HTTPCookieStorage.shared
+        let storage = cookieStorage
         let session = request.url.flatMap(storage.cookies(for:)) ?? []
         storage.removeCookies(since: .distantPast)
         request.httpShouldHandleCookies = false

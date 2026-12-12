@@ -28,6 +28,7 @@ enum DefaultSettings {
     static let values: [String: Any] = [
         "autoplayNextEpisode": true,
         "background_url_session": true,
+        "forcePlayerLandscape": true,  // 1.6.1
         "saveHistory": true,
     ]
 

@@ -9,18 +9,20 @@ struct PersonGridComponent: View {
     var body: some View {
         ScrollView {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: TitleCardComponent.columnMinimum(typeSize)), spacing: 10)]) {
-                ForEach(movies) { movie in
-                    NavigationLink {
+                ForEach(Array(movies.enumerated()), id: \.element.id) { index, movie in
+                    CardLink(id: movie.id) {
                         DetailsView(id: movie.id, preview: movie)
                     } label: {
                         TitleCardComponent(model: movie)
                     }
-                    .buttonStyle(.plain)
+                    .filmLinkMenu(movie.id)
+                    .cascade(index)
                 }
             }
             .padding()
             .navigationTitle(title)
-            .navigationBarTitleDisplayMode(.large)
+            .largeNavigationTitle()
         }
+        .micaBackground()
     }
 }

@@ -50,6 +50,8 @@ struct MovieDetailed: Identifiable {
     let video: MovieVideo?
     let bookmarks: [Bookmark: Bool]
     let commentsCount: Int
+    /// improvement: the site's related titles («Смотрите также», .b-sidelist__holder); 1.6.0 ignored them.
+    var watchAlso: [MovieSimple] = []
 }
 
 enum Availability: Equatable, Hashable {
@@ -83,7 +85,8 @@ struct MovieFranchisePart: Equatable, Hashable {
     let position: Int
 }
 
-struct MovieSeason: Equatable, Hashable {
+/// Codable, like its episodes and the voice acting, for `SeasonDownloadPlan` (1.6.1).
+struct MovieSeason: Codable, Hashable {
     let id: String
     let name: String
     let episodes: [MovieEpisode]
@@ -91,14 +94,14 @@ struct MovieSeason: Equatable, Hashable {
     let url: String?
 }
 
-struct MovieEpisode: Equatable, Hashable {
+struct MovieEpisode: Codable, Hashable {
     let id: String
     let name: String
     let isSelected: Bool
     let url: String?
 }
 
-struct MovieVoiceActing: Equatable, Hashable {
+struct MovieVoiceActing: Codable, Hashable {
     let id: String
     let name: String
     let translatorId: String
@@ -126,6 +129,10 @@ struct MovieVideo: Equatable, Hashable {
     let _2160p: String?
     let subtitles: [MovieSubtitles]?
     let position: Int
+    /// improvement: the names of the qualities whose label the site marks `pjs-prem-quality` ("1080p Ultra").
+    var premiumQualities: Set<String> = []
+    /// The site's default subtitle language (`subtitle_def`) when this video has subtitles in it; nil otherwise.
+    var defaultSubtitle: String? = nil
 }
 
 struct MovieSubtitles: Equatable, Hashable {
@@ -137,6 +144,8 @@ struct MovieSubtitles: Equatable, Hashable {
 struct Quality: Equatable, Hashable {
     let name: String
     let url: String
+    /// improvement: the site's label marks it premium (`pjs-prem-quality`); see `playable(hasPremium:)`.
+    var isPremium = false
 }
 
 /// Codable for ContinueWatchingCache.
@@ -223,6 +232,19 @@ struct AutoplayContext {
     let season: MovieSeason
     let currentEpisode: MovieEpisode
     let qualityName: String
+    /// improvement: the voice acting's seasons in the page's order, so autoplay goes on into the next season; empty keeps
+    /// it inside `season` as in 1.6.0.
+    var seasons: [MovieSeason] = []
+}
+
+/// improvement: what the player plays online, a film included: the request that gave its links and the quality picked,
+/// so a failed or expired stream can ask for fresh links. 1.6.0 knew only the link.
+struct PlaybackSource {
+    let movieId: String
+    let voiceActing: MovieVoiceActing
+    let season: MovieSeason?
+    let episode: MovieEpisode?
+    let qualityName: String
 }
 
 /// What the player sheet needs to start playback.
@@ -232,6 +254,8 @@ struct CoverData: Identifiable {
     let subtitles: [MovieSubtitles]
     let progressKey: String?
     let autoplay: AutoplayContext?
+    var source: PlaybackSource? = nil
+    var defaultSubtitle: String? = nil
 
     var id: String { body }
 }

@@ -22,6 +22,7 @@ struct AppearanceSettingsView: View {
                         }
                     }
                 }
+                .micaBackground(grouped: true)
             }
             .navigationTitle("key_appearance")
         }
@@ -54,7 +55,7 @@ private struct InfoTabDemoView: View {
             }
             Spacer()
         }
-        .animation(.default)
+        .animation(DesignTokens.Motion.smooth, value: showVotesCount)
     }
 
     // The binary merged both rating rows into one function (0x1001077e8) that takes these values.

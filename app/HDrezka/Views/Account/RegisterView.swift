@@ -20,30 +20,30 @@ struct RegisterView: View {
             Section {
                 TextField("key_email", text: $email)
                     .textContentType(.emailAddress)
-                    .keyboardType(.emailAddress)
+                    .emailKeyboard()
                     .autocorrectionDisabled(true)
-                    .textInputAutocapitalization(.never)
+                    .noAutocapitalization()
                     .submitLabel(.next)
                     .focused($focused, equals: .email)
                     .onSubmit { focused = .username }
                 TextField("Username", text: $username)
                     .textContentType(.username)
                     .autocorrectionDisabled(true)
-                    .textInputAutocapitalization(.never)
+                    .noAutocapitalization()
                     .focused($focused, equals: .username)
                     .submitLabel(.next)
                     .onSubmit { focused = .password }
                 SecureField("Password", text: $password)
                     .textContentType(.newPassword)
                     .autocorrectionDisabled(true)
-                    .textInputAutocapitalization(.never)
+                    .noAutocapitalization()
                     .submitLabel(.next)
                     .focused($focused, equals: .password)
                     .onSubmit { focused = .confirmPassword }
                 SecureField("key_confirm+password", text: $confirm_password)
                     .textContentType(.newPassword)
                     .autocorrectionDisabled(true)
-                    .textInputAutocapitalization(.never)
+                    .noAutocapitalization()
                     .submitLabel(.done)
                     .focused($focused, equals: .confirmPassword)
                     .onSubmit { register() }
@@ -56,11 +56,14 @@ struct RegisterView: View {
             Section {
                 Button("key_register", action: register)
                     .frame(maxWidth: .infinity)
+                    .defaultActionButton()
             }
         }
+        .accountFormStyle()
+        .micaBackground(grouped: true)
         // improvement: a title in the bar (it was empty).
         .navigationTitle("key_register")
-        .navigationBarTitleDisplayMode(.inline)
+        .inlineNavigationTitle()
     }
 
     /// Validates, then signs up; the session is the cookie Alamofire keeps. improvement: a request that fails says so,
